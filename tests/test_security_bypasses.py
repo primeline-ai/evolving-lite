@@ -67,9 +67,34 @@ def test_structural_block(command):
 
 
 @pytest.mark.parametrize("command", [
+    "rm -fr /home/alice",
+    "rm -fr /usr",
+    "rm -r -f /etc",
+    "find -d / -delete",
+    "find -x / -delete",
+    "find $HOME -delete",
+    "find /bin -exec rm -rf / +",
+    r"find . -exec rm -fr /usr \;",
+])
+def test_recursive_deletion_policy_blocks(command):
+    structural_tiers = {"10": {**TIERS["10"], "patterns": []}}
+    for tiers in (structural_tiers, TIERS):
+        result = CHECKER.check_command(command, tiers, [])
+        assert (result["tier"], result["action"]) == (10, "BLOCK")
+
+
+@pytest.mark.parametrize("command", [
     "rm -rf /tmp/x",
     "rm -fr build/",
     "find . -name x -delete",
+    "rm -rf /tmp/build",
+    "rm -fr /var/tmp/cache",
+    "rm -rf build",
+    "find . -name '*.pyc' -delete",
+    "find /tmp -delete",
+    "find . -exec rm {} +",
+    'find /home/alice/project -name "*.pyc" -delete',
+    "find $HOME/project -name x -delete",
 ])
 def test_structural_non_root(command):
     assert CHECKER.check_command(command, TIERS, [])["tier"] != 10

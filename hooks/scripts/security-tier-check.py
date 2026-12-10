@@ -177,7 +177,7 @@ _WRAPPER_VALUE_OPTIONS = {
 _WRAPPERS = {*_WRAPPER_VALUE_OPTIONS, "command", "builtin", "nohup"}
 _ASSIGNMENT = re.compile(r"[a-zA-Z_][a-zA-Z_0-9]*=")
 _BRACE_GROUP = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*)\}")
-_ROOT_TARGETS = {"/", "/*", "~", "~/*", "$HOME", "${HOME}", "$HOME/*", "${HOME}/*"}
+_FIND_EXEC_ACTIONS = {"-exec", "-execdir", "-ok", "-okdir"}
 
 
 def _skip_wrappers(words: list[str]) -> list[str]:
@@ -226,12 +226,27 @@ def _normalize_target(word: str) -> str:
     return posixpath.normpath(word)
 
 
+def _is_protected_target(word: str) -> bool:
+    if word.startswith(("~", "$HOME", "${HOME}")):
+        return True
+    target = _normalize_target(word)
+    if not target.startswith("/"):
+        return False
+    target = "/" + target.lstrip("/")
+    return target not in {"/tmp", "/var/tmp"} and not target.startswith(
+        ("/tmp/", "/var/tmp/")
+    )
+
+
 def _is_catastrophic_segment(segment: str) -> bool:
     try:
         words = shlex.split(segment, posix=True)
     except ValueError:
         words = segment.split()
-    words = _expand_braces(_skip_wrappers(words))
+    return _is_catastrophic_command(_expand_braces(_skip_wrappers(words)))
+
+
+def _is_catastrophic_command(words: list[str]) -> bool:
     if not words:
         return False
 
@@ -251,14 +266,35 @@ def _is_catastrophic_segment(segment: str) -> bool:
                     recursive = True
             else:
                 targets.append(word)
-        return recursive and any(_normalize_target(word) in _ROOT_TARGETS for word in targets)
+        return recursive and any(_is_protected_target(word) for word in targets)
     if program == "find":
-        path = next((word for word in args if word not in {"-H", "-L", "-P"}), "")
-        return _normalize_target(path) in {"/", "~"} and (
-            "-delete" in args
-            or any(flag == "-exec" and posixpath.basename(word) == "rm"
-                   for flag, word in zip(args, args[1:]))
+        index = 0
+        while (index < len(args) and args[index].startswith("-")
+               and args[index] not in _FIND_EXEC_ACTIONS):
+            index += 1
+        path_start = index
+        while index < len(args) and not args[index].startswith(("-", "(", "!")):
+            index += 1
+        protected_path = any(
+            posixpath.normpath(word) in {"/", "/*", "~", "~/*", "$HOME", "${HOME}",
+                                        "$HOME/*", "${HOME}/*"}
+            for word in args[path_start:index]
         )
+        while index < len(args):
+            word = args[index]
+            index += 1
+            if word == "-delete" and protected_path:
+                return True
+            if word in _FIND_EXEC_ACTIONS:
+                command_start = index
+                while index < len(args) and args[index] not in {";", "+"}:
+                    index += 1
+                if index < len(args) and _is_catastrophic_command(
+                    _skip_wrappers(args[command_start:index])
+                ):
+                    return True
+                index += 1
+        return False
     if program == "shred":
         return any(_normalize_target(word).startswith("/dev/") for word in args)
     if program == "dd":
