@@ -16,7 +16,7 @@ code (every junction is plain Python, stdlib only).
 | **steward** | Maintenance checks emit zero false findings on a clean repo; a planted overdue item is surfaced | `hooks/scripts/steward-checker.py`, `scripts/steward_actuator.py`, `scripts/steward_checks/` |
 | **verifier-spine** | The EPT spine resolves and (under autonomy) a markerless completion claim is blocked | `scripts/lib/verifier/spine.py`, `scripts/lib/verifier/stop_gate.py`, `hooks/scripts/forced-verify-stop-gate.py`, `scripts/autonom/lease.py` |
 | **security** | The 10-tier bash classifier blocks a known sample and the content-scanner flags a planted secret + injection | `hooks/scripts/security-tier-check.py`, `hooks/security-tiers.json`, `hooks/scripts/content-scanner.py`, `hooks/scripts/sanitizer.py`, `_memory/security/allowlist.json` |
-| **kairn-link** | Your Kairn prerequisite (`pip install kairn-ai`) is installed and reachable | external - the user's Kairn install + its MCP server |
+| **kairn-link** | Green when optional Kairn is installed and reachable. Yellow when Kairn is absent or reachability is unconfirmed. Kairn is optional and never changes the overall status. Memory matching uses keyword overlap. | external - the user's Kairn install + its MCP server |
 
 ## The substrate underneath
 

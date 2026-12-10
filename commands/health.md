@@ -19,12 +19,12 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/doctor.py"
    - **steward** - the maintenance checks emit zero false findings on a clean repo
    - **verifier-spine** - the EPT spine resolves and a markerless completion claim is blocked under autonomy
    - **security** - the tier-check classifies a known command and the content-scanner flags a planted secret + injection
-   - **kairn-link** - the user's Kairn prerequisite is installed and reachable
+   - **kairn-link** - optional Kairn is installed and reachable
 
 3. **Interpret for the user:**
    - **GREEN** = healthy and proven by a synthetic pulse.
    - **YELLOW** = present but degraded (e.g. Kairn installed but its MCP server not yet registered). Tell them the one concrete step the `detail` field names.
-   - **RED** = absent or throwing. The most common RED is **kairn-link** on a fresh machine: tell them to run `pip install kairn-ai` (Kairn is a required prerequisite) and register its MCP server in their Claude Code config.
+   - **RED** = absent or throwing. The **kairn-link** junction is yellow when Kairn is absent or reachability is unconfirmed. Kairn is optional and never changes the overall status. To enable it, run `pip install kairn-ai` and register its MCP server in the Claude Code config.
 
 ## Notes
 

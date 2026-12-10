@@ -148,9 +148,10 @@ def test_security_pulse_ok_on_real_repo():
     assert res["secret_flagged"] and res["injection_flagged"] and res["tier_ok"]
 
 
-def test_kairn_pulse_red_when_cli_absent():
+def test_kairn_pulse_optional_yellow_when_cli_absent():
     res = doc.kairn_pulse({"kairn_cli": False})
-    assert res["status"] == doc.RED
+    assert res["status"] == doc.YELLOW
+    assert res["optional"] is True
 
 
 def test_kairn_pulse_green_when_mcp_registered():
@@ -174,3 +175,10 @@ def test_no_pulse_board_is_yellow_not_red():
     board = doc.build_board(REPO, pf, wiring, None, None, doc.kairn_pulse(pf))
     # Loop junctions are present+wired but pulse skipped -> YELLOW, never RED.
     assert board["delegation"]["status"] == doc.YELLOW
+
+
+def test_kairn_reachable_is_optional(monkeypatch):
+    monkeypatch.setattr(doc, "_run", lambda args: None)
+    result = doc.kairn_pulse({"kairn_cli": True, "kairn_mcp_registered": True})
+    assert result["status"] == doc.GREEN
+    assert result["optional"] is True

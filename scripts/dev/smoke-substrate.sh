@@ -31,6 +31,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 PWD_NATIVE="$(pwd -W 2>/dev/null || pwd)"
 export CLAUDE_PLUGIN_ROOT="$PWD_NATIVE"
 export CLAUDE_SESSION_ID="smoke-substrate-$$"
+tmp_dir="${EVOLVING_TMP:-$(python3 -c 'import tempfile; print(tempfile.gettempdir())')}"
+pending_marker="$tmp_dir/delegation-pending-$CLAUDE_SESSION_ID.json"
 FAIL=0
 
 check() { # desc, condition-exit-code
@@ -106,7 +108,7 @@ mkdir -p _memory
 printf '5' > _memory/.session-count
 printf '{"session_id":"%s","hook_event_name":"UserPromptSubmit","prompt":"find all usages of the config loader across the whole codebase"}' \
   "$CLAUDE_SESSION_ID" | python3 hooks/scripts/delegation-enforcer.py >/dev/null
-test -f "/tmp/delegation-pending-$CLAUDE_SESSION_ID.json"
+test -f "$pending_marker"
 check "S4 enforcer wrote pending marker" $?
 printf '{"session_id":"%s","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":"Explore"}}' \
   "$CLAUDE_SESSION_ID" | python3 hooks/scripts/delegation-outcome-tracker.py
@@ -124,18 +126,18 @@ ok = ok and "delegation-outcome-tracker" in inv
 sys.exit(0 if ok else 1)
 PY
 check "S4 gaps row (was_delegated=true) + hook-invocations telemetry" $?
-test ! -f "/tmp/delegation-pending-$CLAUDE_SESSION_ID.json"
+test ! -f "$pending_marker"
 check "S4 marker unlinked after Stop" $?
 
 # --- S5: fitness junction ----------------------------------------------------
-# S4's Stop already appended a cognitive-fitness row: the committed
-# delegation-config ships mutation_rules.v2_tuning_enabled=true.
+# S4's Stop appended a neutral cognitive-fitness row for a delegation without
+# a quality verdict. The config ships mutation_rules.v2_tuning_enabled=true.
 python3 - << PY
 import json, sys
 rows = [json.loads(l) for l in open("_memory/analytics/cognitive-fitness.jsonl")]
 row = rows[-1]
 ok = (row["system"] == "delegation"
-      and row["outcome"] == "positive"
+      and row["outcome"] == "neutral"
       and row["details"]["was_delegated"] is True
       and row["details"]["session"] == "$CLAUDE_SESSION_ID")
 sys.exit(0 if ok else 1)
@@ -163,7 +165,7 @@ S5_OUT=$(printf '{"session_id":"%s","hook_event_name":"UserPromptSubmit","prompt
   "$CLAUDE_SESSION_ID" | python3 hooks/scripts/delegation-enforcer.py)
 echo "$S5_OUT" | grep -qi "historical delegation fitness for exploration"
 check "S5 enforcer consumer surfaces the fitness score" $?
-rm -f "/tmp/delegation-pending-$CLAUDE_SESSION_ID.json"
+rm -f "$pending_marker"
 
 # --- S6: AutoEvolve SC-G (cold-quiet eligibility + deterministic persist-gate)
 AE="scripts/autoevolve-scorer.py"

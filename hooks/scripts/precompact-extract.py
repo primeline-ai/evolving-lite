@@ -14,64 +14,116 @@ Removed from Evolving version:
 - Kairn sync staging (writes directly to experiences)
 """
 
-import json
-import os
 import re
 import sys
-from datetime import datetime
+from collections.abc import Iterable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "lib"))
+import common
 from common import (
     write_sentinel, is_tier_active,
-    create_experience, read_hook_input
+    create_experience, read_hook_input, safe_read_json
 )
+from transcript_tail import transcript_entries
 
-# Markers that indicate extractable knowledge
 EXTRACTION_PATTERNS = {
-    "decision": [
-        r"(?:decided|decision|chose|choice|picked|selected)\s+(?:to\s+)?(.{20,120})",
-        r"(?:entschieden|entscheidung|gewählt)\s+(.{20,120})",
-        r"(?:we(?:'ll| will) (?:use|go with|implement))\s+(.{20,100})",
-    ],
-    "solution": [
-        r"(?:fix(?:ed)?|solved|resolved|solution)\s*(?::|was|is)?\s*(.{20,120})",
-        r"(?:the (?:issue|problem|bug) was)\s+(.{20,120})",
-        r"(?:root cause)\s*(?::|was|is)?\s*(.{20,120})",
-    ],
-    "pattern": [
-        r"(?:pattern|approach|strategy|technique)\s*(?::|is|was)?\s*(.{20,120})",
-        r"(?:always|never|rule of thumb)\s*(?::)?\s*(.{20,120})",
-        r"(?:best practice|lesson learned)\s*(?::)?\s*(.{20,120})",
-    ],
+    "solution": re.compile(
+        r"\b(?:root cause (?:was|is)|the (?:issue|problem|bug) was|fixed by|was caused by)\b",
+        re.IGNORECASE,
+    ),
+    "decision": re.compile(
+        r"\b(?:decided to\b|decision:|(?:[wW]e|I) chose\b)"
+        r"|^(?=.*\bbecause\b).*\b(?:decided|chose|picked)\b",
+        re.IGNORECASE,
+    ),
+    "pattern": re.compile(r"\b(?:lesson learned|rule of thumb|best practice)\b", re.IGNORECASE),
 }
+NARRATION = re.compile(
+    r"^(?:Let me\b|I['’]ll\b|I will\b|I['’]m going to\b|Next,|Now |Running\b|Checking\b)",
+    re.IGNORECASE,
+)
+MAX_PART_CHARS = 20000
+TAG_BLOCK = re.compile(
+    r"<([^\W\d][\w.:-]*)(?:\s[^<>]*)?>(?:(?!<\1(?=[\s/>])).){0,4000}?</\1\s*>",
+    re.DOTALL,
+)
+TAG_FRAGMENT = re.compile(r"<(?:[^\W\d_]|/)")
+SENTENCE_BREAK = re.compile(r"(?<=[.!?])(?=\s)|[\r\n]")
+PATH_SEGMENT = re.compile(r"(?<=\S)/(?=\S)|(?<!\S)/(?=\w)")
 
 
-def extract_knowledge(text: str) -> list:
+def dedupe_key(sentence: str) -> str:
+    return sentence.lower()[:50]
+
+
+def saved_keys() -> set[str]:
+    keys = set()
+    for path in common.EXPERIENCES_DIR.glob("exp-*.json"):
+        experience = safe_read_json(path)
+        if isinstance(experience, dict) and experience.get("source") == "precompact-extract":
+            solution = experience.get("solution")
+            if isinstance(solution, str):
+                keys.add(dedupe_key(solution))
+    return keys
+
+
+def extract_knowledge(parts: str | Iterable[str]) -> list:
     """Extract knowledge markers from conversation text."""
+    if isinstance(parts, str):
+        parts = [parts]
     findings = []
-
-    for knowledge_type, patterns in EXTRACTION_PATTERNS.items():
-        for pattern in patterns:
-            matches = re.findall(pattern, text, re.IGNORECASE)
-            for match in matches:
-                clean = match.strip().rstrip(".")
-                if len(clean) >= 20:
-                    findings.append({
-                        "type": knowledge_type,
-                        "content": clean,
-                    })
-
-    # Deduplicate by content similarity
     seen = set()
-    unique = []
-    for f in findings:
-        key = f["content"][:50].lower()
-        if key not in seen:
-            seen.add(key)
-            unique.append(f)
+    sentences = (
+        sentence
+        for part in parts
+        for line in reversed(TAG_BLOCK.sub(" ", part[:MAX_PART_CHARS]).splitlines())
+        if not TAG_FRAGMENT.search(line)
+        for sentence in reversed(SENTENCE_BREAK.split(line))
+    )
+    for raw_sentence in sentences:
+        sentence = raw_sentence.strip()
+        if not 30 <= len(sentence) <= 240 or NARRATION.match(sentence):
+            continue
+        lowered = sentence.lower()
+        if PATH_SEGMENT.search(sentence) or any(
+            marker in lowered for marker in ("`", "exit code", "http")
+        ):
+            continue
+        if sum(char.isalpha() for char in sentence) * 5 < len(sentence) * 3:
+            continue
 
-    return unique[:5]  # Max 5 extractions per compaction
+        key = dedupe_key(sentence)
+        if key in seen:
+            continue
+        for knowledge_type, pattern in EXTRACTION_PATTERNS.items():
+            if pattern.search(sentence):
+                findings.append({"type": knowledge_type, "content": sentence})
+                seen.add(key)
+                break
+        if len(findings) == 5:
+            break
+    return findings
+
+
+def transcript_parts(path):
+    for entry in transcript_entries(path, 2 * 1024 * 1024, newest_first=True):
+        if entry.get("type") == "system" and entry.get("subtype") == "compact_boundary":
+            break
+        if entry.get("isMeta") is True or entry.get("isCompactSummary") is True:
+            continue
+        message = entry.get("message")
+        if entry.get("type") not in ("user", "assistant") or not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            yield content
+        elif isinstance(content, list):
+            for block in reversed(content):
+                if isinstance(block, dict) and block.get("type") == "text":
+                    text = block.get("text")
+                    if isinstance(text, str):
+                        yield text
 
 
 def main():
@@ -83,14 +135,23 @@ def main():
 
         hook_input = read_hook_input()
 
-        # The PreCompact hook receives the conversation transcript
-        transcript = hook_input.get("transcript", hook_input.get("content", ""))
+        transcript_path = hook_input.get("transcript_path")
+        if transcript_path:
+            parts = transcript_parts(transcript_path)
+        else:
+            transcript = hook_input.get("transcript", hook_input.get("content", ""))
+            if not isinstance(transcript, str) or len(transcript) < 100:
+                write_sentinel("precompact-extract", "skip-short")
+                sys.exit(0)
 
-        if not transcript or len(transcript) < 100:
-            write_sentinel("precompact-extract", "skip-short")
-            sys.exit(0)
+            parts = [transcript]
 
-        findings = extract_knowledge(transcript)
+        # Select the newest candidates before checking storage to keep retries stable.
+        existing = saved_keys()
+        findings = [
+            finding for finding in extract_knowledge(parts)
+            if dedupe_key(finding["content"]) not in existing
+        ]
 
         if not findings:
             write_sentinel("precompact-extract", "no-findings")
