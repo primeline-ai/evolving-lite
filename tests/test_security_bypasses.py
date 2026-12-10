@@ -44,6 +44,65 @@ def test_classification(command, allowlist, action):
     assert CHECKER.check_command(command, TIERS, allowlist)["action"] == action
 
 
+@pytest.mark.parametrize("command", [
+    "rm -fr /",
+    "rm -r -f / --no-preserve-root",
+    "rm --recursive --force /",
+    "rm -Rf /",
+    "rm -rf {/,}",
+    "rm -rf /tmp/../",
+    "sudo rm -fr /",
+    "rm -rf ~/",
+    "rm -fr $HOME",
+    "find / -delete",
+    "shred /dev/sda",
+])
+def test_structural_block(command):
+    structural_tiers = {"10": {**TIERS["10"], "patterns": []}}
+    for tiers in (structural_tiers, TIERS):
+        result = CHECKER.check_command(command, tiers, [".*"])
+        assert (result["tier"], result["action"], result.get("name")) == (
+            10, "BLOCK", TIERS["10"]["name"],
+        )
+
+
+@pytest.mark.parametrize("command", [
+    "rm -rf /tmp/x",
+    "rm -fr build/",
+    "find . -name x -delete",
+])
+def test_structural_non_root(command):
+    assert CHECKER.check_command(command, TIERS, [])["tier"] != 10
+
+
+@pytest.mark.parametrize(("command", "tier", "action"), [
+    ("rm -rf ./build", 4, "WARN"),
+    ("rm notes.txt", 0, "ALLOW"),
+    ("ls -la", 0, "ALLOW"),
+    ("git status", 0, "ALLOW"),
+])
+def test_structural_controls(command, tier, action):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert (result["tier"], result["action"]) == (tier, action)
+
+
+def test_long_git_add_allows():
+    filenames = " ".join(f"f{index}" for index in range(80))
+    result = CHECKER.check_command(f"git add {filenames}", TIERS, [])
+    assert (result["tier"], result["action"]) == (0, "ALLOW")
+
+
+def test_long_recursive_root_removal_blocks():
+    filenames = " ".join(f"f{index}" for index in range(80))
+    result = CHECKER.check_command(f"rm {filenames} -rf /", TIERS, [])
+    assert (result["tier"], result["action"]) == (10, "BLOCK")
+
+
+def test_brace_expansion_over_limit_raises():
+    with pytest.raises(ValueError, match="exceeded 64 words"):
+        CHECKER.check_command("echo " + "{a,b}" * 7, TIERS, [])
+
+
 def test_internal_error_asks(tmp_path):
     result = subprocess.run(
         [sys.executable, str(HOOK)],

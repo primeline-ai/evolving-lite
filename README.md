@@ -83,8 +83,9 @@ and `_graph/cache/context-router.json`. Diff both files against git to see what 
 
 > This switch controls only AutoEvolve's config self-tuning, while the separate autonomy layer
 > (an autonomy lease and the stop gate) has enforcement off by default.
-> The stop gate blocks unsupported completion claims only with an autonomy lease and `STOP_GATE_ENFORCE_NARROWED=1`.
-> Otherwise it only logs those claims.
+> With an autonomy lease and `STOP_GATE_ENFORCE_NARROWED=1`, the stop gate blocks any completion claim missing `[EPT-TRIGGER]`, `[EPT-EFFECT]` or `[EPT-CONSUMER]`.
+> This applies even when the claim cites files or test counts.
+> Otherwise, the gate only logs these claims.
 
 ## Honest Scope
 

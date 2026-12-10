@@ -4,9 +4,10 @@
 Read the final assistant text from the Stop event's last_assistant_message.
 An autonomous session requires an owned autonomy lease or STOP_GATE_MODE=enforce.
 STOP_GATE_MODE=observe forces interactive mode.
-For a completion claim missing EPT evidence, the gate blocks in autonomous mode
-with STOP_GATE_ENFORCE_NARROWED=1. Otherwise it logs would-block in autonomous
-mode or observe in interactive mode.
+With STOP_GATE_ENFORCE_NARROWED=1 in autonomous mode, the gate blocks any
+completion claim missing one or more of [EPT-TRIGGER], [EPT-EFFECT] and
+[EPT-CONSUMER]. File citations and test counts do not substitute for markers.
+Otherwise it logs would-block in autonomous mode or observe in interactive mode.
 STOP_GATE_MODE=off disables the gate and observation logging.
 
 Fail-open everywhere: any import error, parse error, or unexpected exception

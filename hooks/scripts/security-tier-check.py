@@ -17,9 +17,12 @@ Exit Codes: 0 = Allow, 1 = Warn/Confirm, 2 = Block
 """
 
 import json
+import posixpath
 import re
+import shlex
 import sys
 from datetime import datetime
+from itertools import product
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "lib"))
@@ -160,11 +163,130 @@ def all_segments_allowlisted(command: str, segments: list[str], allowlist: list)
     )
 
 
+_WRAPPER_VALUE_OPTIONS = {
+    "sudo": {
+        "-C", "-D", "-g", "-h", "-p", "-R", "-r", "-t", "-T", "-U", "-u",
+        "--chdir", "--chroot", "--close-from", "--command-timeout", "--group",
+        "--host", "--other-user", "--prompt", "--role", "--type", "--user",
+    },
+    "env": {"-C", "-S", "-u", "--chdir", "--split-string", "--unset"},
+    "exec": {"-a"},
+    "nice": {"-n", "--adjustment"},
+    "time": {"-f", "-o", "--format", "--output"},
+}
+_WRAPPERS = {*_WRAPPER_VALUE_OPTIONS, "command", "builtin", "nohup"}
+_ASSIGNMENT = re.compile(r"[a-zA-Z_][a-zA-Z_0-9]*=")
+_BRACE_GROUP = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*)\}")
+_ROOT_TARGETS = {"/", "/*", "~", "~/*", "$HOME", "${HOME}", "$HOME/*", "${HOME}/*"}
+
+
+def _skip_wrappers(words: list[str]) -> list[str]:
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if _ASSIGNMENT.match(word):
+            index += 1
+            continue
+        wrapper = posixpath.basename(word)
+        if wrapper not in _WRAPPERS:
+            break
+        index += 1
+        value_options = _WRAPPER_VALUE_OPTIONS.get(wrapper, ())
+        while index < len(words) and words[index].startswith("-"):
+            option = words[index]
+            index += 1
+            if option == "--":
+                break
+            if option in value_options:
+                index += 1
+    return words[index:]
+
+
+def _expand_braces(words: list[str]) -> list[str]:
+    expanded = []
+    brace_word_count = 0
+    for word in words:
+        parts = _BRACE_GROUP.split(word)
+        if len(parts) == 1:
+            expanded.append(word)
+            continue
+        choices = [part.split(",") if index % 2 else [part]
+                   for index, part in enumerate(parts)]
+        for expansion in product(*choices):
+            if brace_word_count == 64:
+                raise ValueError("structural command check exceeded 64 words")
+            expanded.append("".join(expansion))
+            brace_word_count += 1
+    return expanded
+
+
+def _normalize_target(word: str) -> str:
+    if word.startswith("~/"):
+        return "~" + posixpath.normpath(word[1:]).rstrip("/")
+    return posixpath.normpath(word)
+
+
+def _is_catastrophic_segment(segment: str) -> bool:
+    try:
+        words = shlex.split(segment, posix=True)
+    except ValueError:
+        words = segment.split()
+    words = _expand_braces(_skip_wrappers(words))
+    if not words:
+        return False
+
+    program = posixpath.basename(words[0])
+    args = words[1:]
+    if program == "rm":
+        recursive = False
+        options = True
+        targets = []
+        for word in args:
+            if options and word == "--":
+                options = False
+            elif options and word.startswith("-") and word != "-":
+                if word == "--recursive" or (
+                    not word.startswith("--") and ("r" in word or "R" in word)
+                ):
+                    recursive = True
+            else:
+                targets.append(word)
+        return recursive and any(_normalize_target(word) in _ROOT_TARGETS for word in targets)
+    if program == "find":
+        path = next((word for word in args if word not in {"-H", "-L", "-P"}), "")
+        return _normalize_target(path) in {"/", "~"} and (
+            "-delete" in args
+            or any(flag == "-exec" and posixpath.basename(word) == "rm"
+                   for flag, word in zip(args, args[1:]))
+        )
+    if program == "shred":
+        return any(_normalize_target(word).startswith("/dev/") for word in args)
+    if program == "dd":
+        return any(word.startswith("of=") and _normalize_target(word[3:]).startswith("/dev/")
+                   for word in args)
+    return program.startswith("mkfs")
+
+
 def check_command(command: str, tiers: dict, allowlist: list) -> dict:
     joined = _join_line_continuations(command)
     segments = split_segments(joined)
     candidates = [command, joined, _QUOTED_SPAN.sub(_normalize_span, joined)]
     candidates.extend(_QUOTED_SPAN.sub(_normalize_span, segment) for segment in segments)
+
+    # Preserve normalized word boundaries and literal escapes for shlex.
+    structural_segments = [
+        _QUOTED_SPAN.sub(lambda match: shlex.quote(_normalize_span(match)), segment)
+        for segment in segments
+    ]
+    if any(_is_catastrophic_segment(segment)
+           for segment in [*split_segments(command), *segments, *structural_segments]):
+        tier = tiers["10"]
+        return {
+            "action": "BLOCK",
+            "tier": 10,
+            "name": tier["name"],
+            "exit_code": tier.get("exit_code", 2),
+        }
 
     for tier_num in sorted(tiers.keys(), key=int, reverse=True):
         tier = tiers[tier_num]
