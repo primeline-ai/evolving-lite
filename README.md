@@ -82,8 +82,9 @@ That halts all config self-tuning immediately.
 and `_graph/cache/context-router.json`. Diff both files against git to see what changed and revert any line by hand.
 
 > This switch controls only AutoEvolve's config self-tuning, while the separate autonomy layer
-> (an autonomy lease and the stop gate in `hooks/scripts/forced-verify-stop-gate.py`) is **off** by default.
-> By default, the stop gate only blocks during a session that holds an autonomy lease.
+> (an autonomy lease and the stop gate) has enforcement off by default.
+> The stop gate blocks unsupported completion claims only with an autonomy lease and `STOP_GATE_ENFORCE_NARROWED=1`.
+> Otherwise it only logs those claims.
 
 ## Honest Scope
 

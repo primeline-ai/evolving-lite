@@ -9,11 +9,14 @@ Adapted from Evolving. Simplified for Evolving Lite.
   Tier 4-3: WARN (destructive, sudo)
   Tier 2-1: LOG (elevated, monitoring)
 
+The allowlist permits commands in tiers 1-6 only when every segment matches
+and the command has no command substitution or output redirection.
+Tiers 7-10 always block.
+
 Exit Codes: 0 = Allow, 1 = Warn/Confirm, 2 = Block
 """
 
 import json
-import os
 import re
 import sys
 from datetime import datetime
@@ -30,11 +33,7 @@ def load_tiers() -> dict:
 
 
 def load_allowlist() -> list:
-    """User-merge allowlist: patterns the user trusts override tier classification.
-
-    Ships as _memory/security/allowlist.json (empty patterns array); the user adds
-    regexes to permit commands the tiers would otherwise block.
-    """
+    """Load case-insensitive regex patterns for eligible commands."""
     allowlist_file = PLUGIN_ROOT / "_memory" / "security" / "allowlist.json"
     data = safe_read_json(allowlist_file)
     return data.get("patterns", [])
@@ -72,23 +71,122 @@ def is_allowlisted(command: str, allowlist: list) -> bool:
     return False
 
 
+_ESCAPE_SPAN = re.compile(r"\\[\s\S]")
+_QUOTED_SPAN = re.compile(
+    r"""\\[\s\S]|\$\$|\$'(?:\\[\s\S]|[^'\\])*'|'[^']*'"""
+    r'|"(?:\\[\s\S]|[^"\\])*"'
+)
+_SEGMENT_TOKEN = re.compile(_QUOTED_SPAN.pattern + r"|(?P<separator>\|\||&&|\|&|[;\n|&])")
+_ANSI_ESCAPE = re.compile(
+    r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|[\s\S])"
+)
+_ANSI_LITERALS = {
+    "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f",
+    "n": "\n", "r": "\r", "t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"',
+}
+
+
+def _join_line_continuations(command: str) -> str:
+    # Consume escape pairs from left to right to preserve even backslash runs.
+    return _ESCAPE_SPAN.sub(lambda match: "" if match[0] == "\\\n" else match[0], command)
+
+
+def _decode_ansi_escape(match: re.Match) -> str:
+    escape = match[1]
+    if escape.startswith("x") and len(escape) > 1:
+        return chr(int(escape[1:], 16))
+    if escape[0] in "uU" and len(escape) > 1:
+        code_point = int(escape[1:], 16)
+        if code_point > 0x10FFFF or 0xD800 <= code_point <= 0xDFFF:
+            return match[0]
+        return chr(code_point)
+    if escape[0] in "01234567":
+        return chr(int(escape, 8) & 0xff)
+    return _ANSI_LITERALS.get(escape, match[0])
+
+
+def _normalize_span(match: re.Match) -> str:
+    span = match[0]
+    if span.startswith("$'"):
+        return _ANSI_ESCAPE.sub(_decode_ansi_escape, span[2:-1]).partition("\0")[0]
+    if span.startswith("'"):
+        return span[1:-1]
+    if span.startswith('"'):
+        return _ESCAPE_SPAN.sub(lambda escape: escape[0][1:], span[1:-1])
+    if span.startswith("\\"):
+        return span[1:]
+    return span
+
+
+def _strip_quoted(command: str) -> str:
+    return _QUOTED_SPAN.sub(
+        lambda match: " " if match[0].startswith(("'", '"', "$'", "\\")) else match[0],
+        command,
+    )
+
+
+def _strip_single_quoted(command: str) -> str:
+    return _QUOTED_SPAN.sub(
+        lambda match: " " if match[0].startswith(("'", "$'")) else match[0], command
+    )
+
+
+def split_segments(command: str) -> list[str]:
+    segments = []
+    start = 0
+    for token in _SEGMENT_TOKEN.finditer(command):
+        if token.lastgroup == "separator":
+            segments.append(command[start:token.start()])
+            start = token.end()
+    segments.append(command[start:])
+    return [segment.strip() for segment in segments if segment.strip()]
+
+
+def has_command_substitution(command: str) -> bool:
+    unquoted = _strip_single_quoted(command)
+    return any(marker in unquoted for marker in ("$(", "`", "<(", ">("))
+
+
+def has_output_redirection(command: str) -> bool:
+    return ">" in _strip_quoted(command)
+
+
+def all_segments_allowlisted(command: str, segments: list[str], allowlist: list) -> bool:
+    return (
+        bool(allowlist and segments)
+        and not has_command_substitution(command)
+        and not has_output_redirection(command)
+        and all(is_allowlisted(segment, allowlist) for segment in segments)
+    )
+
+
 def check_command(command: str, tiers: dict, allowlist: list) -> dict:
-    if is_allowlisted(command, allowlist):
-        return {"action": "ALLOW", "tier": 0}
+    joined = _join_line_continuations(command)
+    segments = split_segments(joined)
+    candidates = [command, joined, _QUOTED_SPAN.sub(_normalize_span, joined)]
+    candidates.extend(_QUOTED_SPAN.sub(_normalize_span, segment) for segment in segments)
 
     for tier_num in sorted(tiers.keys(), key=int, reverse=True):
         tier = tiers[tier_num]
         for pattern in tier.get("patterns", []):
             try:
-                if re.search(pattern, command, re.IGNORECASE):
-                    return {
-                        "action": tier.get("action", "LOG"),
-                        "tier": int(tier_num),
-                        "name": tier.get("name", "UNKNOWN"),
-                        "exit_code": tier.get("exit_code", 0)
-                    }
+                regex = re.compile(pattern, re.IGNORECASE)
             except re.error:
                 continue
+            if any(regex.search(candidate) for candidate in candidates):
+                action = tier.get("action", "LOG")
+                if (
+                    1 <= int(tier_num) <= 6
+                    and action in {"WARN_CONFIRM", "WARN", "LOG"}
+                    and all_segments_allowlisted(joined, segments, allowlist)
+                ):
+                    return {"action": "ALLOW", "tier": 0}
+                return {
+                    "action": action,
+                    "tier": int(tier_num),
+                    "name": tier.get("name", "UNKNOWN"),
+                    "exit_code": tier.get("exit_code", 0),
+                }
 
     return {"action": "ALLOW", "tier": 0}
 
@@ -118,7 +216,7 @@ def main():
     elif action == "WARN_CONFIRM":
         # Note: exit(2) blocks the command. Claude Code hooks have no "soft confirm" mechanism.
         # Tiers 5-6 (credential access, data exfil) are treated as blocks with explanation.
-        print(json.dumps({"error": f"BLOCKED [Tier {tier} {name}]: {command[:80]}. Add pattern to _memory/security/allowlist.json to permit."}))
+        print(json.dumps({"error": f"BLOCKED [Tier {tier} {name}]: {command[:80]}"}))
         write_sentinel("security-tier-check", "block-warn")
         sys.exit(2)
     elif action == "WARN":
@@ -140,12 +238,19 @@ def main():
         sys.exit(0)
 
 
+def _degrade_loudly() -> None:
+    print(json.dumps({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": "security-tier-check could not classify this command",
+        }
+    }))
+
+
 if __name__ == "__main__":
-    # Fail-open: a crash in the gate must never block a tool call (exit 0).
-    # SystemExit (the intended exit codes 0/2) propagates normally.
     try:
         main()
-    except SystemExit:
-        raise
     except Exception:
+        _degrade_loudly()
         sys.exit(0)

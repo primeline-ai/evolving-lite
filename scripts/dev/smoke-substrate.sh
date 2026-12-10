@@ -299,24 +299,32 @@ PY
 check "S8 spine present -> genuinely-dead non-spine hook IS archived (archiver live)" $?
 rm -f "$S8_FIND" "hooks/scripts/$GHOST" "_archive/retired/$GHOST"-* 2>/dev/null || true
 
-# S8.3 SC-F: forced-verify-stop-gate is lease-scoped.
+# S8.3 Stop gate enforcement requires a lease and explicit opt-in.
 rm -f _graph/cache/autonom-lease.json
-printf '{"session_id":"s-off","stop_reason":"the port is done and shipped"}' \
-  | python3 hooks/scripts/forced-verify-stop-gate.py >/dev/null 2>&1
+STOP_OUTPUT=$(printf '{"session_id":"s-off","last_assistant_message":"the port is done and shipped"}' \
+  | env -u STOP_GATE_MODE -u CLAUDE_HOOK_INPUT python3 hooks/scripts/forced-verify-stop-gate.py 2>/dev/null) \
+  && [ -z "$STOP_OUTPUT" ]
 check "S8 SC-F autonomy-OFF never blocks (no lease -> observe-only)" $?
 python3 - <<'PY'
 import json, time, os
 p = "_graph/cache/autonom-lease.json"; os.makedirs(os.path.dirname(p), exist_ok=True)
 json.dump({"session_id": "s-own", "claimed_at": time.time(), "released": False}, open(p, "w"))
 PY
-printf '{"session_id":"s-own","stop_reason":"the port is done and shipped"}' \
-  | python3 hooks/scripts/forced-verify-stop-gate.py >/dev/null 2>&1
-[ $? -eq 1 ]
-check "S8 SC-F autonomy-ON BLOCKS a markerless completion claim" $?
+printf '{"session_id":"s-own","last_assistant_message":"the port is done and shipped"}' \
+  | env -u STOP_GATE_MODE -u CLAUDE_HOOK_INPUT STOP_GATE_ENFORCE_NARROWED=1 \
+      python3 hooks/scripts/forced-verify-stop-gate.py 2>/dev/null \
+  | python3 -c '
+import json, sys
+output = json.load(sys.stdin)
+reason = output.get("reason")
+sys.exit(0 if output.get("decision") == "block" and isinstance(reason, str) and reason.strip() else 1)
+'
+check "S8 lease with opt-in blocks a markerless completion claim" $?
 MARK='the port is done. [EPT-TRIGGER: pytest exit 0 at t] [EPT-EFFECT: 142 tests passed] [EPT-CONSUMER: actuator imports is_spine_path; loop closed]'
-printf '{"session_id":"s-own","stop_reason":"%s"}' "$MARK" \
-  | python3 hooks/scripts/forced-verify-stop-gate.py >/dev/null 2>&1
-check "S8 SC-F autonomy-ON PASSES with the EPT marker form" $?
+STOP_OUTPUT=$(printf '{"session_id":"s-own","message":{"content":[{"type":"text","text":"%s"}]}}' "$MARK" \
+  | env -u STOP_GATE_MODE -u CLAUDE_HOOK_INPUT STOP_GATE_ENFORCE_NARROWED=1 \
+      python3 hooks/scripts/forced-verify-stop-gate.py 2>/dev/null) && [ -z "$STOP_OUTPUT" ]
+check "S8 lease with opt-in accepts EPT markers in legacy message content" $?
 rm -f _graph/cache/autonom-lease.json
 
 # S8.4 full-loop trace: ONE synthetic turn traversing all 6 hops.
