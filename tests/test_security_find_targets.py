@@ -92,3 +92,49 @@ def test_more_wrappers_reach_the_structural_check(command):
 def test_wrappers_with_harmless_commands_stay_allowed(command):
     result = CHECKER.check_command(command, TIERS, [])
     assert result["tier"] != 10, command
+
+
+@pytest.mark.parametrize("command", [
+    "doas -a style rm -r -f /etc",
+    "xargs -J % rm -r -f /etc",
+    "xargs -R 1 rm -r -f /etc",
+    "xargs -S 255 rm -r -f /etc",
+    "sudo -iu root rm -r -f /etc",
+    "sudo --unknown-flag value rm -r -f /etc",
+    "timeout --foreground -s TERM 5 rm -r -f /etc",
+    "nohup nice -n 5 timeout 9 rm -r -f /etc",
+])
+def test_unknown_or_clustered_wrapper_options_fail_closed(command):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert result["action"] == "BLOCK", command
+    assert result["tier"] == 10, command
+
+
+@pytest.mark.parametrize("command", [
+    "sudo apt install mkfs-tools",
+    "sudo -u alice ls /etc",
+    "xargs -J % cp % /tmp/out",
+    "timeout 5 grep -r rm /etc",
+    "doas -u root systemctl restart nginx",
+    "sudo -iu root whoami",
+])
+def test_wrapper_fail_closed_does_not_overblock(command):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert result["tier"] != 10, command
+
+
+@pytest.mark.parametrize("command", [
+    "rm --rec --no-preserve-root / --",
+    "rm --r -f /etc",
+    "rm --recur --force ~",
+    "rm --recursive=x /etc",
+])
+def test_rm_long_option_abbreviations_block(command):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert result["action"] == "BLOCK", command
+    assert result["tier"] == 10, command
+
+
+def test_rm_other_long_options_stay_non_recursive():
+    result = CHECKER.check_command("rm --force /etc/hosts.bak", TIERS, [])
+    assert result["tier"] != 10

@@ -21,6 +21,7 @@ import posixpath
 import re
 import shlex
 import sys
+from collections.abc import Iterator
 from datetime import datetime
 from itertools import product
 from pathlib import Path
@@ -186,6 +187,26 @@ _WRAPPER_VALUE_OPTIONS = {
     "caffeinate": {"-t", "-w"},
 }
 _WRAPPERS = {*_WRAPPER_VALUE_OPTIONS, "command", "builtin", "nohup"}
+_WRAPPER_FLAGS = {
+    "sudo": {
+        "-A", "-b", "-E", "-H", "-i", "-k", "-n", "-P", "-S", "-s", "--askpass",
+        "--background", "--login", "--non-interactive", "--preserve-env", "--preserve-groups",
+        "--reset-timestamp", "--set-home", "--shell", "--stdin",
+    },
+    "doas": {"-L", "-n", "-s"},
+    "env": {"-", "-0", "-i", "-v", "--debug", "--ignore-environment", "--null"},
+    "exec": {"-c", "-l"},
+    "command": {"-p", "-v", "-V"},
+    "time": {"-a", "-p", "-v", "--append", "--portability", "--quiet", "--verbose"},
+    "timeout": {"-f", "-p", "-v", "--foreground", "--preserve-status", "--verbose"},
+    "xargs": {
+        "-0", "-o", "-p", "-r", "-t", "-x", "--eof", "--exit", "--interactive", "--max-lines",
+        "--no-run-if-empty", "--null", "--open-tty", "--replace", "--verbose",
+    },
+    "ionice": {"-t", "--ignore"},
+    "caffeinate": {"-d", "-i", "-m", "-s", "-u"},
+}
+_MAX_WRAPPER_CANDIDATES = 32
 _ASSIGNMENT = re.compile(r"[a-zA-Z_][a-zA-Z_0-9]*=")
 _BRACE_GROUP = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*)\}")
 _FIND_EXEC_ACTIONS = {"-exec", "-execdir", "-ok", "-okdir"}
@@ -193,28 +214,53 @@ _FIND_ROOT_PATHS = {"/", "/*", "~", "~/*", "$HOME", "${HOME}", "$HOME/*", "${HOM
 _FIND_INITIAL_FLAGS = re.compile(r"-(?:[EHLPXdsx]+|O[0-9]+)")
 
 
-def _skip_wrappers(words: list[str]) -> list[str]:
-    index = 0
-    while index < len(words):
-        word = words[index]
-        if _ASSIGNMENT.match(word):
-            index += 1
+def _wrapper_option_widths(wrapper: str, option: str) -> tuple[int, ...]:
+    value_options = _WRAPPER_VALUE_OPTIONS.get(wrapper, ())
+    flags = _WRAPPER_FLAGS.get(wrapper, ())
+    if option in value_options:
+        return (2,)
+    if option in flags or "=" in option or (wrapper == "nice" and option[1:].isdigit()):
+        return (1,)
+    if not option.startswith("--"):
+        short_options = ["-" + letter for letter in option[1:]]
+        for offset, short_option in enumerate(short_options, start=1):
+            if short_option in value_options:
+                # The first value-taking option ends the cluster.
+                return (2,) if offset == len(short_options) else (1,)
+        if short_options and all(short_option in flags for short_option in short_options):
+            return (1,)
+    return (1, 2)
+
+
+def _skip_wrappers(words: list[str]) -> Iterator[list[str]]:
+    pending = {(0, "")}
+    program_starts = set()
+    while pending:
+        # Visit positions in order so branches reaching the same state merge.
+        index, wrapper = min(pending)
+        if len(pending) + len(program_starts) > _MAX_WRAPPER_CANDIDATES:
+            for start in range(index, len(words)):
+                if start not in program_starts:
+                    yield words[start:]
+            return
+        pending.remove((index, wrapper))
+        if index >= len(words):
             continue
-        wrapper = posixpath.basename(word)
-        if wrapper not in _WRAPPERS:
-            break
-        index += 1
-        value_options = _WRAPPER_VALUE_OPTIONS.get(wrapper, ())
-        while index < len(words) and words[index].startswith("-"):
-            option = words[index]
-            index += 1
-            if option == "--":
-                break
-            if option in value_options:
-                index += 1
-        if wrapper == "timeout":
-            index += 1
-    return words[index:]
+        word = words[index]
+        if wrapper and word == "--":
+            pending.add((index + (2 if wrapper == "timeout" else 1), ""))
+        elif wrapper and word.startswith("-"):
+            for width in _wrapper_option_widths(wrapper, word):
+                pending.add((index + width, wrapper))
+        elif wrapper == "timeout" or _ASSIGNMENT.match(word):
+            pending.add((index + 1, ""))
+        else:
+            program = posixpath.basename(word)
+            if program in _WRAPPERS:
+                pending.add((index + 1, program))
+            elif index not in program_starts:
+                program_starts.add(index)
+                yield words[index:]
 
 
 def _expand_braces(words: list[str]) -> list[str]:
@@ -259,7 +305,7 @@ def _is_catastrophic_segment(segment: str) -> bool:
         words = shlex.split(segment, posix=True)
     except ValueError:
         words = segment.split()
-    return _is_catastrophic_command(_expand_braces(_skip_wrappers(words)))
+    return any(_is_catastrophic_command(_expand_braces(argv)) for argv in _skip_wrappers(words))
 
 
 def _rm_catastrophic(args: list[str]) -> bool:
@@ -270,7 +316,8 @@ def _rm_catastrophic(args: list[str]) -> bool:
         if options and word == "--":
             options = False
         elif options and word.startswith("-") and word != "-":
-            if word == "--recursive" or (
+            option = word.partition("=")[0]
+            if (len(option) >= 3 and "--recursive".startswith(option)) or (
                 not word.startswith("--") and ("r" in word or "R" in word)
             ):
                 recursive = True
@@ -311,11 +358,11 @@ def _find_catastrophic(args: list[str]) -> bool:
             while index < len(args) and args[index] not in {";", "+"}:
                 index += 1
             if index < len(args):
-                command = _skip_wrappers(args[command_start:index])
-                if protected_path and command and posixpath.basename(command[0]) == "rm":
-                    return True
-                if _is_catastrophic_command(command):
-                    return True
+                for command in _skip_wrappers(args[command_start:index]):
+                    if protected_path and posixpath.basename(command[0]) == "rm":
+                        return True
+                    if _is_catastrophic_command(command):
+                        return True
             index += 1
     return False
 
