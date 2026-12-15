@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,18 +13,22 @@ STOP_PAYLOAD = {"last_assistant_message": CLAIM}
 
 
 def run_hook(tmp_path, payload, **switches):
+    env = {
+        "HOME": str(tmp_path),
+        "CLAUDE_PLUGIN_ROOT": str(tmp_path),
+        "PYTHONPATH": str(PLUGIN_ROOT),
+        **switches,
+    }
+    # Windows Python 3.10 needs SYSTEMROOT to initialize hash randomization.
+    if "SYSTEMROOT" in os.environ:
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     return subprocess.run(
         [sys.executable, "-B", str(HOOK)],
         input=json.dumps(payload),
         capture_output=True,
         text=True,
         cwd=tmp_path,
-        env={
-            "HOME": str(tmp_path),
-            "CLAUDE_PLUGIN_ROOT": str(tmp_path),
-            "PYTHONPATH": str(PLUGIN_ROOT),
-            **switches,
-        },
+        env=env,
         timeout=10,
     )
 
