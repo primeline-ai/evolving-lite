@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import git_bash
+
 ROOT = Path(os.environ.get("HOOK_FIXES_ROOT", Path(__file__).resolve().parents[1]))
 HOOKS = ROOT / "hooks" / "scripts"
 
@@ -67,7 +69,7 @@ def test_context_warning(tmp_path, monkeypatch):
 
     def run_hook():
         result = subprocess.run(
-            ["bash", str(HOOKS / "context-warning.sh")], input=payload,
+            [git_bash(), str(HOOKS / "context-warning.sh")], input=payload,
             capture_output=True, text=True, check=True,
         )
         return json.loads(result.stdout)
@@ -343,3 +345,19 @@ def test_archival_continues_and_preserves_corrections(tmp_path, monkeypatch, cre
     assert hook.archive_old_experiences() == (1 if protected else 2)
     assert paths[0].exists() == bool(protected)
     assert (hook.ARCHIVE_DIR / "experiences" / paths[1].name).is_file()
+
+
+def test_context_warning_accepts_crlf_from_python(tmp_path, monkeypatch):
+    """On Windows, Python writes \r\n; the hook must still read the percentage."""
+    if os.name == "nt":
+        pytest.skip("the fake interpreter below is a POSIX shell script")
+    fake = tmp_path / "fake-python"
+    fake.write_text("#!/bin/sh\nprintf 'sid-crlf 75\\r\\n'\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("EVOLVING_TMP", str(tmp_path))
+    monkeypatch.setenv("EVOLVING_PYTHON", str(fake))
+    result = subprocess.run(
+        [git_bash(), str(HOOKS / "context-warning.sh")], input="{}",
+        capture_output=True, text=True, check=True,
+    )
+    assert "Context at 75%." in json.loads(result.stdout).get("systemMessage", "")

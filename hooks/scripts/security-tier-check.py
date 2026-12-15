@@ -354,18 +354,19 @@ def _truncate_destroys(args: list[str]) -> bool:
     for word in words:
         if word == "--":
             break
-        if word in {"-r", "--reference"}:
-            next(words, None)
+        if not word.startswith("-") or word in {"-", "-c", "--no-create", "-o", "--io-blocks"}:
             continue
-        if word in {"-s", "--size"}:
-            size = next(words, "")
-        elif word.startswith("--size="):
-            size = word.partition("=")[2]
-        elif word.startswith("-s"):
-            size = word[2:]
+        if word.startswith("--"):
+            option, separator, value = word.partition("=")
+            if len(option) < len("--si") or not "--size".startswith(option):
+                return True
+            size = value if separator else next(words, "")
         else:
-            continue
-        if not size or size == "0" or size.startswith(("-", "<", "/")):
+            short_size = re.match(r"-[co]*s", word)
+            if short_size is None:
+                return True
+            size = word[short_size.end():] or next(words, "")
+        if not size.startswith(("+", ">", "%")):
             return True
         has_size = True
     return not has_size

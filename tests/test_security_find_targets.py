@@ -246,3 +246,31 @@ def test_find_truncate_that_shrinks_blocks(command):
     result = CHECKER.check_command(command, TIERS, [])
     assert result["action"] == "BLOCK", command
     assert result["tier"] == 10, command
+
+
+@pytest.mark.parametrize("command", [
+    "find ~ -exec truncate -s 1 {} +",
+    "find ~ -exec truncate --size=100 {} +",
+    "find ~ -exec truncate --size 4K {} +",
+    "find ~ -exec truncate -r /etc/hosts {} +",
+    "find ~ -exec truncate --reference=/etc/hosts {} +",
+    "find ~ -exec truncate --si=0 {} +",
+    "find ~ -exec truncate -s +1 -s 0 {} +",
+    "find ~ -exec truncate --unknown -s +1 {} +",
+    "find ~ -exec truncate -cs1 {} +",
+    "find ~ -exec truncate --siz 1 {} +",
+])
+def test_find_truncate_absolute_reference_or_unknown_blocks(command):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert result["action"] == "BLOCK", command
+    assert result["tier"] == 10, command
+
+
+@pytest.mark.parametrize("command", [
+    "find ~ -exec truncate -c -s +1 {} +",
+    "find ~ -exec truncate --no-create --size=%4K {} +",
+    "find ~ -exec truncate -o -s >1 {} +",
+])
+def test_find_truncate_only_growing_with_harmless_options_stays_below_tier_10(command):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert result["tier"] != 10, command

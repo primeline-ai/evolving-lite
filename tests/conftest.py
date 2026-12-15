@@ -9,8 +9,33 @@ where gettempdir() happens to BE /tmp, and fails on macOS and Windows.
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 from pathlib import Path
+
+import pytest
+
+
+def git_bash() -> str:
+    """Resolve Bash without launching the Windows WSL stub."""
+    if os.name == "nt":
+        for variable in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
+            root = os.environ.get(variable)
+            if root:
+                candidate = Path(root) / "Git" / "bin" / "bash.exe"
+                if candidate.is_file():
+                    return str(candidate.resolve())
+        found = shutil.which("bash.exe")
+        if found:
+            candidate = Path(found).resolve()
+            if all(part.casefold() != "system32" for part in candidate.parts):
+                return str(candidate)
+        pytest.skip("Git Bash is unavailable on this Windows host")
+
+    found = shutil.which("bash")
+    if not found:
+        pytest.skip("bash is unavailable on PATH")
+    return found
 
 
 def pending_marker(session_id: str) -> Path:

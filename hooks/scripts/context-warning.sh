@@ -13,6 +13,7 @@ state_dir="${EVOLVING_TMP:-$legacy_dir}"
 script_dir="$(dirname "${BASH_SOURCE[0]}")"
 context="$(bash "$script_dir/run-py.sh" "$script_dir/lib/context_pct.py" \
   "$PPID" "$state_dir" "$legacy_dir")"
+context="${context//$'\r'/}"
 if ! read -r session_id pct <<< "$context" || [ -z "$pct" ]; then
   echo '{}'
   exit 0
