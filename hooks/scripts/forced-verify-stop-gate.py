@@ -208,7 +208,11 @@ def main() -> None:
         _allow()
         return
 
-    if autonomous and os.environ.get("STOP_GATE_ENFORCE_NARROWED") == "1":
+    if (
+        autonomous
+        and os.environ.get("STOP_GATE_ENFORCE_NARROWED") == "1"
+        and hook_input.get("stop_hook_active") is not True
+    ):
         sys.stderr.write(result.block_reason + "\n")
         print(json.dumps({"decision": "block", "reason": result.block_reason}))
         sys.exit(0)

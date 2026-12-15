@@ -74,3 +74,13 @@ def test_off_disables_stop_gate(tmp_path):
     assert result.returncode == 0, result.stderr
     assert result.stdout == result.stderr == ""
     assert not list(tmp_path.iterdir())
+
+
+def test_stop_hook_active_never_blocks_twice(tmp_path):
+    payload = {**STOP_PAYLOAD, "stop_hook_active": True}
+    result = run_hook(
+        tmp_path, payload, STOP_GATE_MODE="enforce", STOP_GATE_ENFORCE_NARROWED="1"
+    )
+    assert result.returncode == 0, result.stderr
+    assert "block" not in result.stdout
+    assert_observation(tmp_path, "would-block")

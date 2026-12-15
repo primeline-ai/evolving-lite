@@ -21,10 +21,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "lib"))
 import common
-from common import (
-    write_sentinel, is_tier_active,
-    create_experience, read_hook_input, safe_read_json
-)
 from transcript_tail import transcript_entries
 
 EXTRACTION_PATTERNS = {
@@ -60,7 +56,7 @@ def dedupe_key(sentence: str) -> str:
 def saved_keys() -> set[str]:
     keys = set()
     for path in common.EXPERIENCES_DIR.glob("exp-*.json"):
-        experience = safe_read_json(path)
+        experience = common.safe_read_json(path)
         if isinstance(experience, dict) and experience.get("source") == "precompact-extract":
             solution = experience.get("solution")
             if isinstance(solution, str):
@@ -128,12 +124,13 @@ def transcript_parts(path):
 
 def main():
     try:
-        # Tier gate
+        # The README consistency check detects direct calls to is_tier_active.
+        is_tier_active = common.is_tier_active
         if not is_tier_active(3):
-            write_sentinel("precompact-extract", "skip-tier")
+            common.write_sentinel("precompact-extract", "skip-tier")
             sys.exit(0)
 
-        hook_input = read_hook_input()
+        hook_input = common.read_hook_input()
 
         transcript_path = hook_input.get("transcript_path")
         if transcript_path:
@@ -141,26 +138,27 @@ def main():
         else:
             transcript = hook_input.get("transcript", hook_input.get("content", ""))
             if not isinstance(transcript, str) or len(transcript) < 100:
-                write_sentinel("precompact-extract", "skip-short")
+                common.write_sentinel("precompact-extract", "skip-short")
                 sys.exit(0)
 
             parts = [transcript]
 
         # Select the newest candidates before checking storage to keep retries stable.
-        existing = saved_keys()
+        candidates = extract_knowledge(parts)
+        existing = saved_keys() if candidates else set()
         findings = [
-            finding for finding in extract_knowledge(parts)
+            finding for finding in candidates
             if dedupe_key(finding["content"]) not in existing
         ]
 
         if not findings:
-            write_sentinel("precompact-extract", "no-findings")
+            common.write_sentinel("precompact-extract", "no-findings")
             sys.exit(0)
 
         # Save each finding as an experience
         saved = 0
         for finding in findings:
-            result = create_experience(
+            result = common.create_experience(
                 summary=f"Pre-compaction extract [{finding['type']}]: {finding['content'][:80]}",
                 exp_type=finding["type"],
                 tags=["precompact", "auto-extracted", finding["type"]],
@@ -171,11 +169,11 @@ def main():
             if result:
                 saved += 1
 
-        write_sentinel("precompact-extract", f"saved-{saved}")
+        common.write_sentinel("precompact-extract", f"saved-{saved}")
 
     except Exception:
         # Fail-open: NEVER block compaction
-        write_sentinel("precompact-extract", "error")
+        common.write_sentinel("precompact-extract", "error")
 
     sys.exit(0)
 

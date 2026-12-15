@@ -121,17 +121,18 @@ def _normalize_span(match: re.Match) -> str:
     return span
 
 
-def _strip_quoted(command: str) -> str:
+def _blank_spans(command: str, prefixes: tuple[str, ...]) -> str:
     return _QUOTED_SPAN.sub(
-        lambda match: " " if match[0].startswith(("'", '"', "$'", "\\")) else match[0],
-        command,
+        lambda match: " " if match[0].startswith(prefixes) else match[0], command
     )
+
+
+def _strip_quoted(command: str) -> str:
+    return _blank_spans(command, ("'", '"', "$'", "\\"))
 
 
 def _strip_single_quoted(command: str) -> str:
-    return _QUOTED_SPAN.sub(
-        lambda match: " " if match[0].startswith(("'", "$'")) else match[0], command
-    )
+    return _blank_spans(command, ("'", "$'"))
 
 
 def split_segments(command: str) -> list[str]:
@@ -173,11 +174,23 @@ _WRAPPER_VALUE_OPTIONS = {
     "exec": {"-a"},
     "nice": {"-n", "--adjustment"},
     "time": {"-f", "-o", "--format", "--output"},
+    "timeout": {"-s", "-k", "--signal", "--kill-after"},
+    "doas": {"-u", "-C"},
+    "xargs": {
+        "-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter",
+        "--max-args", "--max-procs", "--max-chars",
+        # Optional long values for eof, replace and max-lines are attached with '='.
+    },
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+    "ionice": {"-c", "-n", "-p", "--class", "--classdata", "--pid"},
+    "caffeinate": {"-t", "-w"},
 }
 _WRAPPERS = {*_WRAPPER_VALUE_OPTIONS, "command", "builtin", "nohup"}
 _ASSIGNMENT = re.compile(r"[a-zA-Z_][a-zA-Z_0-9]*=")
 _BRACE_GROUP = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*)\}")
 _FIND_EXEC_ACTIONS = {"-exec", "-execdir", "-ok", "-okdir"}
+_FIND_ROOT_PATHS = {"/", "/*", "~", "~/*", "$HOME", "${HOME}", "$HOME/*", "${HOME}/*"}
+_FIND_INITIAL_FLAGS = re.compile(r"-(?:[EHLPXdsx]+|O[0-9]+)")
 
 
 def _skip_wrappers(words: list[str]) -> list[str]:
@@ -199,6 +212,8 @@ def _skip_wrappers(words: list[str]) -> list[str]:
                 break
             if option in value_options:
                 index += 1
+        if wrapper == "timeout":
+            index += 1
     return words[index:]
 
 
@@ -222,7 +237,9 @@ def _expand_braces(words: list[str]) -> list[str]:
 
 def _normalize_target(word: str) -> str:
     if word.startswith("~/"):
-        return "~" + posixpath.normpath(word[1:]).rstrip("/")
+        return "~" + _normalize_target(word[1:]).rstrip("/")
+    if word.startswith("/"):
+        word = "/" + word.lstrip("/")
     return posixpath.normpath(word)
 
 
@@ -232,7 +249,6 @@ def _is_protected_target(word: str) -> bool:
     target = _normalize_target(word)
     if not target.startswith("/"):
         return False
-    target = "/" + target.lstrip("/")
     return target not in {"/tmp", "/var/tmp"} and not target.startswith(
         ("/tmp/", "/var/tmp/")
     )
@@ -246,55 +262,73 @@ def _is_catastrophic_segment(segment: str) -> bool:
     return _is_catastrophic_command(_expand_braces(_skip_wrappers(words)))
 
 
+def _rm_catastrophic(args: list[str]) -> bool:
+    recursive = False
+    options = True
+    targets = []
+    for word in args:
+        if options and word == "--":
+            options = False
+        elif options and word.startswith("-") and word != "-":
+            if word == "--recursive" or (
+                not word.startswith("--") and ("r" in word or "R" in word)
+            ):
+                recursive = True
+        else:
+            targets.append(word)
+    return recursive and any(_is_protected_target(word) for word in targets)
+
+
+def _find_catastrophic(args: list[str]) -> bool:
+    paths = []
+    index = 0
+    while index < len(args):
+        option = args[index]
+        if option == "--":
+            index += 1
+            break
+        if option == "-f" and index + 1 < len(args):
+            paths.append(args[index + 1])
+            index += 2
+        elif option == "-D":
+            index += 2
+        elif _FIND_INITIAL_FLAGS.fullmatch(option):
+            index += 1
+        else:
+            break
+    while index < len(args) and not args[index].startswith(("-", "(", "!")):
+        paths.append(args[index])
+        index += 1
+    protected_path = any(_normalize_target(word) in _FIND_ROOT_PATHS for word in paths)
+
+    while index < len(args):
+        word = args[index]
+        index += 1
+        if word == "-delete" and protected_path:
+            return True
+        if word in _FIND_EXEC_ACTIONS:
+            command_start = index
+            while index < len(args) and args[index] not in {";", "+"}:
+                index += 1
+            if index < len(args):
+                command = _skip_wrappers(args[command_start:index])
+                if protected_path and command and posixpath.basename(command[0]) == "rm":
+                    return True
+                if _is_catastrophic_command(command):
+                    return True
+            index += 1
+    return False
+
+
 def _is_catastrophic_command(words: list[str]) -> bool:
     if not words:
         return False
-
     program = posixpath.basename(words[0])
     args = words[1:]
     if program == "rm":
-        recursive = False
-        options = True
-        targets = []
-        for word in args:
-            if options and word == "--":
-                options = False
-            elif options and word.startswith("-") and word != "-":
-                if word == "--recursive" or (
-                    not word.startswith("--") and ("r" in word or "R" in word)
-                ):
-                    recursive = True
-            else:
-                targets.append(word)
-        return recursive and any(_is_protected_target(word) for word in targets)
+        return _rm_catastrophic(args)
     if program == "find":
-        index = 0
-        while (index < len(args) and args[index].startswith("-")
-               and args[index] not in _FIND_EXEC_ACTIONS):
-            index += 1
-        path_start = index
-        while index < len(args) and not args[index].startswith(("-", "(", "!")):
-            index += 1
-        protected_path = any(
-            posixpath.normpath(word) in {"/", "/*", "~", "~/*", "$HOME", "${HOME}",
-                                        "$HOME/*", "${HOME}/*"}
-            for word in args[path_start:index]
-        )
-        while index < len(args):
-            word = args[index]
-            index += 1
-            if word == "-delete" and protected_path:
-                return True
-            if word in _FIND_EXEC_ACTIONS:
-                command_start = index
-                while index < len(args) and args[index] not in {";", "+"}:
-                    index += 1
-                if index < len(args) and _is_catastrophic_command(
-                    _skip_wrappers(args[command_start:index])
-                ):
-                    return True
-                index += 1
-        return False
+        return _find_catastrophic(args)
     if program == "shred":
         return any(_normalize_target(word).startswith("/dev/") for word in args)
     if program == "dd":
@@ -306,6 +340,7 @@ def _is_catastrophic_command(words: list[str]) -> bool:
 def check_command(command: str, tiers: dict, allowlist: list) -> dict:
     joined = _join_line_continuations(command)
     segments = split_segments(joined)
+    raw_segments = split_segments(command) if command != joined else []
     candidates = [command, joined, _QUOTED_SPAN.sub(_normalize_span, joined)]
     candidates.extend(_QUOTED_SPAN.sub(_normalize_span, segment) for segment in segments)
 
@@ -315,7 +350,7 @@ def check_command(command: str, tiers: dict, allowlist: list) -> dict:
         for segment in segments
     ]
     if any(_is_catastrophic_segment(segment)
-           for segment in [*split_segments(command), *segments, *structural_segments]):
+           for segment in [*raw_segments, *segments, *structural_segments]):
         tier = tiers["10"]
         return {
             "action": "BLOCK",
