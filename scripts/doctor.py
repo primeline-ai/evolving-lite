@@ -357,19 +357,22 @@ def kairn_pulse(pf: dict) -> dict:
     GREEN  = CLI installed AND at least one round-trip channel confirmed.
     YELLOW = CLI installed but neither the MCP nor the CLI round-trip confirmed
              (Kairn present but possibly unconfigured - register the MCP server).
-    RED    = CLI absent (the Doctor guides `pip install kairn-ai`).
+    YELLOW = CLI absent. All outcomes are optional.
     """
     if not pf.get("kairn_cli"):
-        return {"status": RED, "detail": "kairn CLI absent - run `pip install kairn-ai` (required prerequisite)"}
+        return {
+            "status": YELLOW, "optional": True,
+            "detail": "optional, not installed - `pip install kairn-ai` adds semantic search",
+        }
     status_ok = False
     r = _run(["kairn", "status"])
     if r and r.returncode == 0:
         status_ok = True
     roundtrip = pf.get("kairn_mcp_registered") or pf.get("kairn_doctor_ok") or status_ok
     if not roundtrip:
-        return {"status": YELLOW, "detail": "kairn CLI present but not confirmed reachable - register the Kairn MCP server in your CC config (mid-session kn_* tools) or run `kairn doctor` in your workspace"}
+        return {"status": YELLOW, "optional": True, "detail": "kairn CLI present but not confirmed reachable - register the Kairn MCP server in your CC config (mid-session kn_* tools) or run `kairn doctor` in your workspace"}
     channel = "MCP" if pf.get("kairn_mcp_registered") else "CLI"
-    return {"status": GREEN, "detail": f"kairn installed + reachable ({channel} round-trip confirmed)"}
+    return {"status": GREEN, "optional": True, "detail": f"kairn installed + reachable ({channel} round-trip confirmed)"}
 
 
 # ---------------------------------------------------------------------------
@@ -414,7 +417,7 @@ def build_board(root: Path, pf: dict, wiring: dict, pulse, security, kairn) -> d
 
 
 def overall(board: dict) -> str:
-    statuses = [v["status"] for v in board.values()]
+    statuses = [v["status"] for v in board.values() if not v.get("optional")]
     if all(s == GREEN for s in statuses):
         return GREEN
     if any(s == RED for s in statuses):

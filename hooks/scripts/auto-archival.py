@@ -4,8 +4,10 @@ Auto-Archival - Stop hook for experience and session cleanup.
 Adapted from Evolving (~3693 lines across module -> ~120 lines).
 
 Archives:
-- Experiences older than 90 days with access_count < 2 and relevance < 30
+- Experiences older than 90 days with access_count < 2 and age-decayed relevance < 30
 - Session summaries older than 30 days
+
+Relevance uses a 90-day half-life for archival. Stored values are preserved.
 
 Tier 3: Only active from session 10+.
 Frequency limit: Max once per 24 hours.
@@ -34,6 +36,7 @@ from common import (
 FREQUENCY_FILE = ANALYTICS_DIR / ".last-archival"
 ARCHIVE_DIR = PLUGIN_ROOT / "_memory" / "archives"
 EXP_MAX_AGE_DAYS = 90
+RELEVANCE_HALF_LIFE_DAYS = 90
 SESSION_MAX_AGE_DAYS = 30
 MIN_ACCESS_FOR_KEEP = 2
 MIN_RELEVANCE_FOR_KEEP = 30
@@ -56,33 +59,37 @@ def archive_old_experiences() -> int:
         return 0
 
     archived = 0
-    cutoff = datetime.now() - timedelta(days=EXP_MAX_AGE_DAYS)
+    now = datetime.now()
+    cutoff = now - timedelta(days=EXP_MAX_AGE_DAYS)
     archive_exp_dir = ARCHIVE_DIR / "experiences"
     archive_exp_dir.mkdir(parents=True, exist_ok=True)
 
     for exp_file in EXPERIENCES_DIR.glob("exp-*.json"):
         data = safe_read_json(exp_file)
-        if not data:
+        if not isinstance(data, dict):
             continue
 
-        # Skip pre-warmed (they're in a subdirectory, but check just in case)
-        if data.get("source") == "prewarmed":
+        if data.get("source") in ("prewarmed", "correction-detector"):
+            continue
+        if data.get("type") in ("correction", "preference"):
             continue
 
-        created_str = data.get("created", "")
         try:
-            created = datetime.fromisoformat(created_str.replace("Z", "+00:00").split("+")[0])
-        except (ValueError, AttributeError):
-            continue
+            created_str = data.get("created", "")
+            if created_str.endswith("Z"):
+                created_str = created_str[:-1] + "+00:00"
+            created = datetime.fromisoformat(created_str)
+            if created.tzinfo is not None:
+                created = created.astimezone().replace(tzinfo=None)
+            if created > cutoff:
+                continue
 
-        if created > cutoff:
-            continue  # Too young
-
-        access_count = data.get("access_count", 0)
-        relevance = data.get("effective_relevance", 50)
-
-        # Only archive if BOTH low access AND low relevance
-        if access_count >= MIN_ACCESS_FOR_KEEP or relevance >= MIN_RELEVANCE_FOR_KEEP:
+            access_count = data.get("access_count", 0)
+            age_days = (now - created) / timedelta(days=1)
+            relevance = data.get("effective_relevance", 50) * 0.5 ** (age_days / RELEVANCE_HALF_LIFE_DAYS)
+            if access_count >= MIN_ACCESS_FOR_KEEP or relevance >= MIN_RELEVANCE_FOR_KEEP:
+                continue
+        except (ValueError, AttributeError, TypeError, OverflowError):
             continue
 
         # Archive: move to archives directory

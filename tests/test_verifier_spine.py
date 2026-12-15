@@ -207,7 +207,7 @@ def test_hook_lease_scoping_owned_vs_foreign(tmp_path):
     assert hook._is_autonomous_session({"session_id": "sess-A"}) is False
 
 
-def _run_hook_subprocess(tmp_path, payload, mode=None):
+def _run_hook_subprocess(tmp_path, payload, mode=None, *, enforce_narrowed=False):
     """Run the hook as a real subprocess with paths rooted at tmp_path but the
     verifier lib resolved from the real repo (PYTHONPATH). Returns (rc, stdout)."""
     env = dict(os.environ)
@@ -217,6 +217,9 @@ def _run_hook_subprocess(tmp_path, payload, mode=None):
         env["STOP_GATE_MODE"] = mode
     else:
         env.pop("STOP_GATE_MODE", None)
+    env.pop("STOP_GATE_ENFORCE_NARROWED", None)
+    if enforce_narrowed:
+        env["STOP_GATE_ENFORCE_NARROWED"] = "1"
     proc = subprocess.run(
         [sys.executable, str(HOOK)],
         input=json.dumps(payload), capture_output=True, text=True, env=env,
@@ -242,10 +245,13 @@ def test_hook_subprocess_autonomy_on_blocks_markerless(tmp_path):
     import time as _t
     lease.write_text(json.dumps({"session_id": "s-own", "claimed_at": _t.time(), "released": False}))
     rc, out = _run_hook_subprocess(
-        tmp_path, {"session_id": "s-own", "stop_reason": "the port is done and shipped"}
+        tmp_path, {"session_id": "s-own", "stop_reason": "the port is done and shipped"},
+        enforce_narrowed=True,
     )
-    assert rc == 1
-    assert json.loads(out).get("decision") == "block"
+    assert rc == 0
+    output = json.loads(out)
+    assert output.get("decision") == "block"
+    assert isinstance(output["reason"], str) and output["reason"].strip()
 
 
 def test_hook_subprocess_autonomy_on_passes_with_markers(tmp_path):

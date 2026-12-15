@@ -48,9 +48,9 @@ Most Claude Code tools add features. Evolving Lite adds **feedback loops**.
 
 **It activates progressively.** Session 1: safety net only. Session 3: learning kicks in. Session 10: deep memory. You're never overwhelmed, and each tier earns trust before the next one activates.
 
-**It heals itself.** Every hook writes a sentinel file proving it ran. Run the `health-monitor` agent to check all sentinels - silent failures don't stay silent.
+**Hook health.** To check hook health, run the `health-monitor` agent or `/health` to inspect hook sentinel files.
 
-**It gets leaner, not fatter.** Low-relevance experiences and stale sessions get archived. The system prunes itself so it stays fast at month 6 the same way it was at day 1.
+**Session summaries get archived.** The archival hook moves session summaries older than 30 days. It also archives experiences older than 90 days with fewer than two uses and age-decayed relevance below 30. User corrections and preferences are retained.
 
 ## Self-Evolution is ON
 
@@ -78,20 +78,22 @@ on by default - so here is exactly how it is kept safe and how to turn it off.
 That halts all config self-tuning immediately.
 
 **Inspect / revert what it changed.** Every reverted mutation is recorded in
-`_autoevolve/rejected/`. Applied changes live in `_graph/cache/delegation-config.json`
-(plain JSON) - diff it against git to see exactly what moved, and revert any line by hand.
+`_autoevolve/rejected/`. Applied changes live in `_graph/cache/detection-index.json`
+and `_graph/cache/context-router.json`. Diff both files against git to see what changed and revert any line by hand.
 
-> Note: this switch controls **only** AutoEvolve's config self-tuning. The separate
-> autonomy layer (the unsupervised `/autonom`-style loop with the EPT stop-gate) ships
-> **off** by default and is a deliberate, documented opt-in.
+> This switch controls only AutoEvolve's config self-tuning, while the separate autonomy layer
+> (an autonomy lease and the stop gate) has enforcement off by default.
+> With an autonomy lease and `STOP_GATE_ENFORCE_NARROWED=1`, the stop gate blocks any completion claim missing `[EPT-TRIGGER]`, `[EPT-EFFECT]` or `[EPT-CONSUMER]`.
+> This applies even when the claim cites files or test counts.
+> Otherwise, the gate only logs these claims.
 
 ## Honest Scope
 
 Evolving Lite is a **reference implementation** of a complete self-improving agent loop -
 it is heavy by design (delegation + fitness + autoevolve + steward + an EPT verifier-spine
-+ a security tier system + a graph/memory substrate). **[Kairn](https://github.com/primeline-ai/kairn)
-is a required prerequisite** (`pip install kairn-ai`) for the memory layer; the Self-Star
-Doctor will tell you if it is missing. If you want lightweight session memory only, the
++ a security tier system + a graph/memory substrate). **[Kairn](https://github.com/primeline-ai/kairn) is optional.**
+The recall hook always matches by shared keywords. Kairn is optional and never changes the overall status.
+If you want lightweight session memory only, the
 [Starter System](https://github.com/primeline-ai/claude-code-starter-system) is the smaller
 entry point. See [docs/JUNCTIONS.md](docs/JUNCTIONS.md) for the file-level map of all 7 junctions.
 
@@ -101,9 +103,10 @@ One honesty note on the fitness signal: delegation outcomes are scored from what
 
 ```bash
 # 1. Clone into your skills directory - this is what makes it load
+mkdir -p ~/.claude/skills
 git clone https://github.com/primeline-ai/evolving-lite ~/.claude/skills/evolving-lite
 
-# 2. Run setup (configures hook paths for your machine)
+# 2. Run setup (checks the hook setup)
 bash ~/.claude/skills/evolving-lite/setup.sh
 
 # 3. Start Claude Code
@@ -129,7 +132,7 @@ Evolving Lite v1.1.0 | Session 1 | Tier 1 (Safety) | 20 experiences
 ### Requirements
 
 - Claude Code 2.1.69+
-- Python 3.10+
+- Python 3.10+ (Kairn itself needs 3.11+)
 - Bash 3.2+ (macOS stock bash works)
 - **On Windows: concurrent-write safety is not guaranteed.** `locked_json_rmw`
   uses `fcntl`, which is POSIX-only; on Windows it degrades to a lock-free
@@ -150,11 +153,11 @@ Evolving Lite v1.1.0 | Session 1 | Tier 1 (Safety) | 20 experiences
 
 ## What to Expect
 
-**Day 1** - You install it and work normally. Context warnings appear at 70%. Dangerous bash commands get blocked. 20 pre-warmed experiences ship with the install, ready for recall once it reaches session 10. You barely notice it's there.
+**Day 1** - You install it and work normally. The context hook estimates usage from transcript tokens. It warns at 70% and prompts for a handoff at 93%. The hook assumes a 1M window (200k for Haiku) unless `EVOLVING_CONTEXT_WINDOW` is set, and a valid status-line percentage file takes precedence. Dangerous bash commands get blocked. 20 pre-warmed experiences ship with the install, ready for recall once it reaches session 10. You barely notice it's there.
 
 **Week 1 (Session 3+)** - The learning tier activates. When you tell Claude it keeps making the same mistake, the system captures the correction. Exploration tasks start routing to cheaper models automatically. Each session ends with an auto-generated summary of what happened and what's next.
 
-**Month 1 (Session 10+)** - Deep memory kicks in. While Claude thinks, the system searches your stored experiences and can inject a matching one before you ask. Old data gets archived automatically. Knowledge survives context compaction. It feels less like a tool and more like a colleague who keeps notes.
+**Month 1 (Session 10+)** - Deep memory kicks in. While Claude thinks, the system searches your stored experiences and can inject a matching one before you ask. Old data gets archived automatically. Before compaction, the PreCompact hook saves up to five sentences that state a root cause, a decision with a reason, or a lesson. It feels less like a tool and more like a colleague who keeps notes.
 
 ## How It Works
 
@@ -164,25 +167,25 @@ The system runs on 4 loops that operate in the background. You don't invoke them
 
 ```
 LEARN    You correct Claude → correction stored → can surface as context later
-CONTEXT  Budget hits 70% → warning → at 93% knowledge is saved → session continues seamlessly
-HEAL     Session starts → sentinel check → broken hook? → you see a warning immediately
+CONTEXT  Session transcript token usage or status-line percentage file if present → warning at 70%, handoff prompt at 93%
+HEAL     Check hook sentinel files with the health-monitor agent or /health
 EVOLVE   Usage tracked → stale data archived → routes refined → system stays lean
 ```
 
 | Loop | Hooks | What changes |
 |------|-------|-------------|
 | **Learn** | correction-detector, thinking-recall | Your corrections come back to Claude as context |
-| **Context** | context-warning, precompact-extract | Knowledge is saved before context compaction |
-| **Heal** | health-sentinel, health-monitor agent | Silent hook failures get caught via sentinel checks |
+| **Context** | context-warning, precompact-extract | The hook assumes a 1M window (200k for Haiku) unless `EVOLVING_CONTEXT_WINDOW` is set, and a valid status-line percentage file takes precedence. It warns at 70% and prompts for a handoff at 93%. Before compaction, the PreCompact hook saves up to five sentences that state a root cause, a decision with a reason, or a lesson. |
+| **Heal** | health-monitor agent, /health | Flags missing sentinel files, for hooks that write one |
 | **Evolve** | usage-tracker, auto-archival | The system prunes itself and stays fast |
 
 ### Tiered Activation
 
-All hooks are registered from day one but only fire when their tier is reached:
+The table shows which hooks wait for a tier. Every other registered hook runs from session 1.
 
 | Tier | Sessions | What activates | Purpose |
 |------|----------|----------------|---------|
-| **1 - Safety** | 1+ | context-warning, security-tier-check, health-sentinel, usage-tracker | Monitoring and protection |
+| **1 - Safety** | 1+ | Every hook without a tier check, for example context-warning, security-tier-check, health-sentinel, usage-tracker | Monitoring and protection |
 | **2 - Learning** | 3+ | correction-detector, delegation-enforcer, session-summary | Learn from you, delegate smartly |
 | **3 - Deep** | 10+ | thinking-recall, auto-archival, precompact-extract | Proactive memory, self-maintenance |
 
@@ -229,7 +232,7 @@ evolving-lite/
 │   └── evolution-guide             # System evolution transparency
 ├── hooks/
 │   ├── hooks.json                  # All hook registrations
-│   ├── scripts/           (18)     # Hook + self-* implementations (Python + Bash)
+│   ├── scripts/           (17)     # Hook scripts, run-py launcher, sanitizer
 │   ├── scripts/lib/common.py       # Shared foundation (logging, sentinel, rate limiting)
 │   └── security-tiers.json         # 10-tier bash command classification
 ├── knowledge/
@@ -267,12 +270,12 @@ Evolving Lite is the foundation. Each layer above is optional, free, and strengt
 
 | Tool | What it adds | Install |
 |------|-------------|---------|
-| [**Kairn**](https://github.com/kairn-ai/kairn) | Semantic memory search - "How did I solve the auth problem?" works even when you used different words | `pip install kairn-ai` |
+| [**Kairn**](https://github.com/primeline-ai/kairn) | Semantic memory search - "How did I solve the auth problem?" works even when you used different words | `pip install kairn-ai` (Python 3.11+) |
 | [**PrimeLine Skills**](https://github.com/primeline-ai/primeline-skills) | 5 workflow skills: debugging (ACH method), delegation scoring, TDD planning, code review, config architecture | `git clone` into `~/.claude/skills/` |
-| [**UPF**](https://github.com/primeline-ai/universal-planning-framework) | 3-stage planning with adversarial hardening - 21 anti-patterns, 6 adversarial perspectives, kill criteria | `git clone` or `curl` one-liner |
-| [**Quantum Lens**](https://github.com/primeline-ai/quantum-lens) | 7 cognitive lenses with anti-convergence - analysis that structurally can't groupthink | `git clone` into `~/.claude/skills/` |
+| [**UPF**](https://github.com/primeline-ai/universal-planning-framework) | Multi-stage planning with adversarial hardening - 21 anti-patterns, 6 adversarial perspectives, kill criteria | `git clone` or `curl` one-liner |
+| [**Quantum Lens**](https://github.com/primeline-ai/quantum-lens) | 7 cognitive lenses with anti-convergence - analysis that structurally can't groupthink | See its README |
 
-**Without Kairn:** memory matching is keyword overlap - a stored note surfaces only when a tool call shares at least two of its keywords. **With Kairn:** semantic search, so a note can surface on meaning rather than exact wording, plus natural language search over the store.
+The recall hook always matches by shared keywords. Kairn is a separate MCP server Claude can query for semantic search over what you store in it.
 
 Start without extras. Add what you need when you need it.
 
@@ -281,7 +284,7 @@ Start without extras. Add what you need when you need it.
 - **All data stays local.** No network calls from any hook. Zero telemetry.
 - **No settings.json modification.** Standard Claude Code plugin system - nothing injected.
 - **10-tier bash security.** From blocking `rm -rf /` and reverse shells to logging `npm install -g`.
-- **Sentinel verification.** Every hook writes proof it ran. Health check catches silent failures.
+- **Sentinel verification.** Some hooks write a sentinel file as proof they ran. The health-monitor agent flags missing sentinel files.
 - **Credentials are redacted before anything is written.** Both hooks that persist your prompt run it through one shared pattern set first: cloud access keys, whole private-key blocks, JWTs, bearer and basic auth, connection strings with an inline password, vendor tokens (GitHub, Slack, Google, Stripe, Twilio, GitLab, npm, DigitalOcean, SendGrid, Shopify) and `api_key=` / `password=` / `AccountKey=` style assignments. **The known gap:** a bare high-entropy string with no keyword and no vendor prefix - a naked hex or base64 key on its own - is not matched, because catching it needs entropy guessing that would also flag ordinary text. Treat `_memory/` as you would any other local file.
 - **Full transparency.** Run `/evolution` anytime. Read `_memory/` - it's all JSON and markdown.
 
@@ -296,7 +299,7 @@ Every hook has a timeout - 10 seconds for most, 15 for the heavier session-start
 <details>
 <summary><strong>What if Claude Code updates and breaks something?</strong></summary>
 
-The health sentinel checks every hook at session start. If an update breaks a hook, you'll see a warning immediately. Run `/evolving-update` to get the fix.
+To check hook health, run the `health-monitor` agent or `/health` to inspect hook sentinel files. Run `/evolving-update` to get the latest fixes.
 </details>
 
 <details>
@@ -308,19 +311,19 @@ Yes. Evolving Lite uses the standard plugin system. It doesn't interfere with ot
 <details>
 <summary><strong>What if the system learns something wrong?</strong></summary>
 
-Delete the file from `_memory/experiences/` - that is the reliable way to remove it. Auto-archival only moves out experiences whose relevance score is below 30, and a wrongly-saved correction is stored at the detector's own confidence, so it will not fall out on its own.
+Delete the file from `_memory/experiences/` by hand. The archival hook moves experiences older than 90 days with fewer than two uses and age-decayed relevance below 30.
 </details>
 
 <details>
 <summary><strong>Does this work with Cursor or Windsurf?</strong></summary>
 
-Evolving Lite is built for Claude Code (CLI). The hooks use Claude Code's plugin system. For other editors, look at [Kairn](https://github.com/kairn-ai/kairn) as a standalone MCP server - it works with any MCP-compatible client.
+Evolving Lite is built for Claude Code (CLI). The hooks use Claude Code's plugin system. For other editors, look at [Kairn](https://github.com/primeline-ai/kairn) as a standalone MCP server - it works with any MCP-compatible client.
 </details>
 
 <details>
 <summary><strong>How big does the data get?</strong></summary>
 
-After a month: ~50-200 experience files (~0.2MB). Auto-archival cleans up continuously. After a year, typically under 50MB.
+The archival hook moves session summaries older than 30 days. It also archives experiences older than 90 days with fewer than two uses and age-decayed relevance below 30. User corrections and preferences are retained.
 </details>
 
 <details>
@@ -331,7 +334,7 @@ Anytime. Delete `~/.claude/skills/evolving-lite`. Your experiences stay as JSON 
 
 ## Upgrading from Starter System
 
-If you're using [claude-code-starter-system](https://github.com/primeline-ai/claude-code-starter-system), Evolving Lite is the next step. Starter System gives you session memory and handoffs. Evolving Lite adds automated learning, self-healing, progressive activation, delegation, security, and 10 background hooks that make the system grow with you.
+If you're using [claude-code-starter-system](https://github.com/primeline-ai/claude-code-starter-system), Evolving Lite is the next step. Starter System gives you session memory and handoffs. Evolving Lite adds automated learning, self-healing, progressive activation, delegation, security, and 23 hook registrations.
 
 Your existing memory files are compatible - clone Evolving Lite into `~/.claude/skills/` and remove the Starter System folder.
 
@@ -356,7 +359,7 @@ Built by [PrimeLine AI](https://primeline.cc). Extracted from [Evolving](https:/
 | [**Evolving Lite**](https://github.com/primeline-ai/evolving-lite) | Self-improving Claude Code plugin - memory, delegation, self-correction | [Blog](https://primeline.cc/blog/knowledge-architecture) |
 | [**Kairn**](https://github.com/primeline-ai/kairn) | Persistent knowledge graph with context routing for AI | [Blog](https://primeline.cc/blog/knowledge-architecture) |
 | [**tmux Orchestration**](https://github.com/primeline-ai/claude-tmux-orchestration) | Parallel Claude Code sessions with heartbeat monitoring | [Blog](https://primeline.cc/blog/tmux-orchestration) |
-| [**UPF**](https://github.com/primeline-ai/universal-planning-framework) | 3-stage planning with adversarial hardening | [Blog](https://primeline.cc/blog/planning-framework-dsv-reasoning) |
+| [**UPF**](https://github.com/primeline-ai/universal-planning-framework) | Multi-stage planning with adversarial hardening | [Blog](https://primeline.cc/blog/planning-framework-dsv-reasoning) |
 | [**Quantum Lens**](https://github.com/primeline-ai/quantum-lens) | 7 cognitive lenses for multi-perspective analysis | [Blog](https://primeline.cc/blog/quantum-lens-multi-agent-analysis) |
 | [**PrimeLine Skills**](https://github.com/primeline-ai/primeline-skills) | 5 production-grade workflow skills for Claude Code | [Blog](https://primeline.cc/blog/score-based-auto-delegation) |
 | [**Starter System**](https://github.com/primeline-ai/claude-code-starter-system) | Lightweight session memory and handoffs | [Blog](https://primeline.cc/blog/session-management) |

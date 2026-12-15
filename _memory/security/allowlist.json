@@ -1,4 +1,4 @@
 {
-  "description": "User-merge allowlist for security-tier-check. Add regex patterns here to permit commands the 10-tier classifier would otherwise block. Matched case-insensitively against the full bash command string. Ships empty.",
+  "description": "The allowlist permits commands in tiers 1-6 only when every segment matches a case-insensitive regex and the command has no command substitution or output redirection. Tiers 7-10 always block.",
   "patterns": []
 }

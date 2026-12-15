@@ -58,7 +58,7 @@ Next steps
 1. Ensure the plugin is enabled in ~/.claude/settings.json (marketplace install:
    "enabledPlugins": { "evolving-lite@<marketplace>": true }).
 
-2. Kairn is the prerequisite for the memory layer. On Windows, install it into a
+2. Kairn is optional and adds semantic search. On Windows, install it into a
    venv (the kairn MCP server is configured to use ./venv/Scripts/kairn.exe):
      python -m venv venv
      ./venv/Scripts/python -m pip install kairn-ai      # Windows

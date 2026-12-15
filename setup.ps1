@@ -77,7 +77,7 @@ if ($SetupVenv) {
     & (Join-Path $VenvDir 'Scripts\kairn.exe') --version
 } else {
     Write-Host ""
-    Write-Host "Kairn (memory-layer prerequisite) not provisioned. To set it up:"
+    Write-Host "Optional Kairn semantic search setup:"
     Write-Host "  .\setup.ps1 -SetupVenv"
     Write-Host "The kairn MCP server is configured to use .\venv\Scripts\kairn.exe."
 }

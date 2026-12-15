@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """forced-verify-stop-gate.py - LIVE Stop hook for the EPT Stop-gate.
 
-SCOPE (the key behavioural contract):
-  - AUTONOMOUS session (an autonomy lease is held for THIS session): the gate is
-    ACTIVE. A completion claim ("done/works/shipped/...") that lacks the 3-leg
-    EPT evidence markers BLOCKS the Stop. This is where self-preferential bias
-    bites - no human is watching the claim.
-  - INTERACTIVE session (the default - no autonomy lease for this session): the
-    gate is OBSERVE-ONLY. It logs an evidence-less completion claim to a ledger
-    but NEVER blocks. Autonomy is OFF by default, so a fresh install never nags.
-
-Kill-switch: set STOP_GATE_MODE=off to disable entirely (exit 0, no logging).
-Force modes (testing/override): STOP_GATE_MODE=enforce | observe.
+Read the final assistant text from the Stop event's last_assistant_message.
+An autonomous session requires an owned autonomy lease or STOP_GATE_MODE=enforce.
+STOP_GATE_MODE=observe forces interactive mode.
+With STOP_GATE_ENFORCE_NARROWED=1 in autonomous mode, the gate blocks any
+completion claim missing one or more of [EPT-TRIGGER], [EPT-EFFECT] and
+[EPT-CONSUMER]. File citations and test counts do not substitute for markers.
+Otherwise it logs would-block in autonomous mode or observe in interactive mode.
+STOP_GATE_MODE=off disables the gate and observation logging.
 
 Fail-open everywhere: any import error, parse error, or unexpected exception
 results in exit 0 (allow). A verification gate must never brick a session.
@@ -105,6 +102,10 @@ def _read_hook_input() -> dict:
 
 
 def _extract_last_text(hook_input: dict) -> str:
+    last_message = hook_input.get("last_assistant_message")
+    if isinstance(last_message, str) and last_message:
+        return last_message
+
     last_text = ""
     msg = hook_input.get("message", {})
     if isinstance(msg, dict):
@@ -151,14 +152,14 @@ def _extract_markers(last_text: str):
     )
 
 
-def _log_observation(session_id: str, claim: str, missing: list[str]) -> None:
-    """Append an interactive-mode observation. Fail-open (never raises)."""
+def _log_observation(session_id: str, claim: str, missing: list[str], mode: str) -> None:
+    """Append an observation. Fail-open (never raises)."""
     try:
         _OBSERVE_LEDGER.parent.mkdir(parents=True, exist_ok=True)
         rec = {
             "ts": datetime.now(timezone.utc).isoformat(),
             "session_id": session_id,
-            "mode": "observe",
+            "mode": mode,
             "missing_legs": missing,
             "claim_excerpt": claim[:200],
         }
@@ -207,13 +208,17 @@ def main() -> None:
         _allow()
         return
 
-    if autonomous:
+    if (
+        autonomous
+        and os.environ.get("STOP_GATE_ENFORCE_NARROWED") == "1"
+        and hook_input.get("stop_hook_active") is not True
+    ):
         sys.stderr.write(result.block_reason + "\n")
-        print(json.dumps({"decision": "block"}))
-        sys.exit(1)
-    else:
-        _log_observation(session_id, last_text, result.missing_legs)
-        _allow()
+        print(json.dumps({"decision": "block", "reason": result.block_reason}))
+        sys.exit(0)
+    mode = "would-block" if autonomous else "observe"
+    _log_observation(session_id, last_text, result.missing_legs, mode)
+    _allow()
 
 
 if __name__ == "__main__":
