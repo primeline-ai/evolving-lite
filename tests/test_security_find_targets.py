@@ -138,3 +138,79 @@ def test_rm_long_option_abbreviations_block(command):
 def test_rm_other_long_options_stay_non_recursive():
     result = CHECKER.check_command("rm --force /etc/hosts.bak", TIERS, [])
     assert result["tier"] != 10
+
+
+@pytest.mark.parametrize("command", [
+    "find -Dtree / -delete",
+    "find -Dexec,search / -delete",
+    "find -O3 -L / -delete",
+])
+def test_find_attached_debug_option_keeps_root_start_path(command):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert result["action"] == "BLOCK", command
+    assert result["tier"] == 10, command
+
+
+@pytest.mark.parametrize("command", [
+    "if true; then rm -r -f /etc; fi",
+    "for i in 1; do rm -r -f /etc; done",
+    "while true; do rm -r -f /etc; done",
+    "{ rm -r -f /etc; }",
+    "( rm -r -f /etc )",
+    "(rm -r -f /etc)",
+    "! rm -r -f /etc",
+    "if false; then :; else rm -r -f /etc; fi",
+    "setsid rm -r -f ~ /tmp/cache",
+    "time rm -r -f /etc",
+])
+def test_shell_keywords_and_setsid_do_not_hide_the_command(command):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert result["action"] == "BLOCK", command
+    assert result["tier"] == 10, command
+
+
+@pytest.mark.parametrize("command", [
+    "if [ -d build ]; then rm -r build; fi",
+    "for f in *.log; do gzip $f; done",
+    "( cd src && make )",
+    "{ echo start; make; }",
+    "setsid python3 server.py",
+])
+def test_shell_keywords_ordinary_commands_stay_below_tier_10(command):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert result["tier"] != 10, command
+
+
+@pytest.mark.parametrize("command", [
+    "find / -exec unlink {} " + SEMI,
+    "find ~ -exec shred -u {} +",
+    "find / -exec truncate -s 0 {} +",
+    "find ~ -type d -exec rmdir {} +",
+    "find $HOME -exec /usr/bin/unlink {} +",
+])
+def test_find_destroying_programs_on_root_or_home_block(command):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert result["action"] == "BLOCK", command
+    assert result["tier"] == 10, command
+
+
+@pytest.mark.parametrize("command", [
+    "find ~root -delete",
+    "find ~alice/ -exec rm {} +",
+    "find ~alice/* -delete",
+])
+def test_find_tilde_user_home_blocks(command):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert result["action"] == "BLOCK", command
+    assert result["tier"] == 10, command
+
+
+@pytest.mark.parametrize("command", [
+    "find ~/project -name '*.pyc' -delete",
+    "find ~alice/project -name x -exec rm {} +",
+    "find . -exec truncate -s 0 {} +",
+    "find / -name '*.log' -exec cat {} +",
+])
+def test_find_deeper_home_paths_stay_below_tier_10(command):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert result["tier"] != 10, command

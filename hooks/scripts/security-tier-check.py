@@ -186,7 +186,6 @@ _WRAPPER_VALUE_OPTIONS = {
     "ionice": {"-c", "-n", "-p", "--class", "--classdata", "--pid"},
     "caffeinate": {"-t", "-w"},
 }
-_WRAPPERS = {*_WRAPPER_VALUE_OPTIONS, "command", "builtin", "nohup"}
 _WRAPPER_FLAGS = {
     "sudo": {
         "-A", "-b", "-E", "-H", "-i", "-k", "-n", "-P", "-S", "-s", "--askpass",
@@ -205,13 +204,31 @@ _WRAPPER_FLAGS = {
     },
     "ionice": {"-t", "--ignore"},
     "caffeinate": {"-d", "-i", "-m", "-s", "-u"},
+    "setsid": {"-c", "-f", "-w", "--ctty", "--fork", "--wait"},
 }
+_WRAPPERS = {*_WRAPPER_VALUE_OPTIONS, *_WRAPPER_FLAGS, "builtin", "nohup"}
+_SHELL_PREFIXES = {"!", "if", "then", "elif", "else", "do", "while", "until"}
 _MAX_WRAPPER_CANDIDATES = 32
 _ASSIGNMENT = re.compile(r"[a-zA-Z_][a-zA-Z_0-9]*=")
 _BRACE_GROUP = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*)\}")
 _FIND_EXEC_ACTIONS = {"-exec", "-execdir", "-ok", "-okdir"}
+_FIND_DESTROYING_PROGRAMS = {"rm", "unlink", "rmdir", "shred", "truncate", "srm"}
 _FIND_ROOT_PATHS = {"/", "/*", "~", "~/*", "$HOME", "${HOME}", "$HOME/*", "${HOME}/*"}
-_FIND_INITIAL_FLAGS = re.compile(r"-(?:[EHLPXdsx]+|O[0-9]+)")
+_FIND_USER_HOME = re.compile(r"~[\w.][\w.-]*\$?(?:/\*)?")
+_FIND_EXPRESSION_TOKENS = _FIND_EXEC_ACTIONS | {
+    "-Bmin", "-Bnewer", "-Btime", "-a", "-acl", "-amin", "-and", "-anewer", "-atime",
+    "-cmin", "-cnewer", "-context", "-ctime", "-daystart", "-delete", "-depth", "-empty",
+    "-executable", "-false", "-files0-from", "-flags", "-fls", "-follow", "-fprint", "-fprint0",
+    "-fprintf", "-fstype", "-gid", "-group", "-help", "--help", "-ignore_readdir_race", "-ilname",
+    "-iname", "-inum", "-ipath", "-iregex", "-iwholename", "-links", "-lname", "-ls", "-maxdepth",
+    "-mindepth", "-mmin", "-mnewer", "-mount", "-mtime", "-name", "-newer", "-nogroup",
+    "-noignore_readdir_race", "-noleaf", "-not", "-nouser", "-nowarn", "-o", "-or", "-path",
+    "-perm", "-print", "-print0", "-printf", "-prune", "-quit", "-readable", "-regex",
+    "-regextype", "-samefile", "-size", "-sparse", "-true", "-type", "-uid", "-used", "-user",
+    "-version", "--version", "-warn", "-wholename", "-writable", "-xattr", "-xattrname", "-xdev",
+    "-xtype",
+}
+_FIND_NEWER_TEST = re.compile(r"-newer[aBcm][aBcmt]")
 
 
 def _wrapper_option_widths(wrapper: str, option: str) -> tuple[int, ...]:
@@ -241,7 +258,7 @@ def _skip_wrappers(words: list[str]) -> Iterator[list[str]]:
         if len(pending) + len(program_starts) > _MAX_WRAPPER_CANDIDATES:
             for start in range(index, len(words)):
                 if start not in program_starts:
-                    yield words[start:]
+                    yield [words[start].lstrip("({"), *words[start + 1:]]
             return
         pending.remove((index, wrapper))
         if index >= len(words):
@@ -252,15 +269,19 @@ def _skip_wrappers(words: list[str]) -> Iterator[list[str]]:
         elif wrapper and word.startswith("-"):
             for width in _wrapper_option_widths(wrapper, word):
                 pending.add((index + width, wrapper))
-        elif wrapper == "timeout" or _ASSIGNMENT.match(word):
+        elif wrapper == "timeout":
             pending.add((index + 1, ""))
         else:
-            program = posixpath.basename(word)
+            head = word.lstrip("({")
+            if head in _SHELL_PREFIXES or (word and not head) or _ASSIGNMENT.match(head):
+                pending.add((index + 1, ""))
+                continue
+            program = posixpath.basename(head)
             if program in _WRAPPERS:
                 pending.add((index + 1, program))
             elif index not in program_starts:
                 program_starts.add(index)
-                yield words[index:]
+                yield [head, *words[index + 1:]]
 
 
 def _expand_braces(words: list[str]) -> list[str]:
@@ -334,19 +355,23 @@ def _find_catastrophic(args: list[str]) -> bool:
         if option == "--":
             index += 1
             break
+        if (not option.startswith("-") or option in _FIND_EXPRESSION_TOKENS
+                or _FIND_NEWER_TEST.fullmatch(option)):
+            break
         if option == "-f" and index + 1 < len(args):
             paths.append(args[index + 1])
             index += 2
         elif option == "-D":
             index += 2
-        elif _FIND_INITIAL_FLAGS.fullmatch(option):
-            index += 1
         else:
-            break
+            index += 1
     while index < len(args) and not args[index].startswith(("-", "(", "!")):
         paths.append(args[index])
         index += 1
-    protected_path = any(_normalize_target(word) in _FIND_ROOT_PATHS for word in paths)
+    protected_path = any(
+        path in _FIND_ROOT_PATHS or _FIND_USER_HOME.fullmatch(path)
+        for path in map(_normalize_target, paths)
+    )
 
     while index < len(args):
         word = args[index]
@@ -359,7 +384,7 @@ def _find_catastrophic(args: list[str]) -> bool:
                 index += 1
             if index < len(args):
                 for command in _skip_wrappers(args[command_start:index]):
-                    if protected_path and posixpath.basename(command[0]) == "rm":
+                    if protected_path and posixpath.basename(command[0]) in _FIND_DESTROYING_PROGRAMS:
                         return True
                     if _is_catastrophic_command(command):
                         return True
