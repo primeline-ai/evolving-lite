@@ -15,7 +15,7 @@ HOOK = Path(os.environ.get(
 SPEC = importlib.util.spec_from_file_location("security_tier_check_find_targets", HOOK)
 CHECKER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECKER)
-TIERS = json.loads((ROOT / "hooks" / "security-tiers.json").read_text())["tiers"]
+TIERS = json.loads((ROOT / "hooks" / "security-tiers.json").read_text(encoding="utf-8"))["tiers"]
 SEMI = chr(92) + ";"
 
 
@@ -214,3 +214,35 @@ def test_find_tilde_user_home_blocks(command):
 def test_find_deeper_home_paths_stay_below_tier_10(command):
     result = CHECKER.check_command(command, TIERS, [])
     assert result["tier"] != 10, command
+
+
+@pytest.mark.parametrize("command", [
+    "{r,}m {-r,-v} ~",
+    "{r,x}m -r -f /etc",
+    "{ {r,}m -r -f /etc; }",
+])
+def test_brace_expansion_on_the_program_word_still_blocks(command):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert result["action"] == "BLOCK", command
+    assert result["tier"] == 10, command
+
+
+@pytest.mark.parametrize("command", [
+    "find ~ -maxdepth 1 -type f -name '.myapp.log' -exec truncate -s +1 -- {} +",
+    "find ~ -name '*.img' -exec truncate --size=>1G {} +",
+])
+def test_find_truncate_that_only_grows_stays_below_tier_10(command):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert result["tier"] != 10, command
+
+
+@pytest.mark.parametrize("command", [
+    "find ~ -exec truncate -s 0 {} +",
+    "find / -exec truncate --size=0 {} +",
+    "find ~ -exec truncate -s0 {} +",
+    "find ~ -exec truncate -s -100 {} +",
+])
+def test_find_truncate_that_shrinks_blocks(command):
+    result = CHECKER.check_command(command, TIERS, [])
+    assert result["action"] == "BLOCK", command
+    assert result["tier"] == 10, command

@@ -207,7 +207,7 @@ _WRAPPER_FLAGS = {
     "setsid": {"-c", "-f", "-w", "--ctty", "--fork", "--wait"},
 }
 _WRAPPERS = {*_WRAPPER_VALUE_OPTIONS, *_WRAPPER_FLAGS, "builtin", "nohup"}
-_SHELL_PREFIXES = {"!", "if", "then", "elif", "else", "do", "while", "until"}
+_SHELL_PREFIXES = {"!", "{", "if", "then", "elif", "else", "do", "while", "until"}
 _MAX_WRAPPER_CANDIDATES = 32
 _ASSIGNMENT = re.compile(r"[a-zA-Z_][a-zA-Z_0-9]*=")
 _BRACE_GROUP = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*)\}")
@@ -257,8 +257,9 @@ def _skip_wrappers(words: list[str]) -> Iterator[list[str]]:
         index, wrapper = min(pending)
         if len(pending) + len(program_starts) > _MAX_WRAPPER_CANDIDATES:
             for start in range(index, len(words)):
-                if start not in program_starts:
-                    yield [words[start].lstrip("({"), *words[start + 1:]]
+                head = words[start].lstrip("(")
+                if start not in program_starts and head != "{":
+                    yield [head, *words[start + 1:]]
             return
         pending.remove((index, wrapper))
         if index >= len(words):
@@ -272,7 +273,7 @@ def _skip_wrappers(words: list[str]) -> Iterator[list[str]]:
         elif wrapper == "timeout":
             pending.add((index + 1, ""))
         else:
-            head = word.lstrip("({")
+            head = word.lstrip("(")
             if head in _SHELL_PREFIXES or (word and not head) or _ASSIGNMENT.match(head):
                 pending.add((index + 1, ""))
                 continue
@@ -347,6 +348,29 @@ def _rm_catastrophic(args: list[str]) -> bool:
     return recursive and any(_is_protected_target(word) for word in targets)
 
 
+def _truncate_destroys(args: list[str]) -> bool:
+    words = iter(args)
+    has_size = False
+    for word in words:
+        if word == "--":
+            break
+        if word in {"-r", "--reference"}:
+            next(words, None)
+            continue
+        if word in {"-s", "--size"}:
+            size = next(words, "")
+        elif word.startswith("--size="):
+            size = word.partition("=")[2]
+        elif word.startswith("-s"):
+            size = word[2:]
+        else:
+            continue
+        if not size or size == "0" or size.startswith(("-", "<", "/")):
+            return True
+        has_size = True
+    return not has_size
+
+
 def _find_catastrophic(args: list[str]) -> bool:
     paths = []
     index = 0
@@ -384,7 +408,12 @@ def _find_catastrophic(args: list[str]) -> bool:
                 index += 1
             if index < len(args):
                 for command in _skip_wrappers(args[command_start:index]):
-                    if protected_path and posixpath.basename(command[0]) in _FIND_DESTROYING_PROGRAMS:
+                    program = posixpath.basename(command[0])
+                    if (
+                        protected_path
+                        and program in _FIND_DESTROYING_PROGRAMS
+                        and (program != "truncate" or _truncate_destroys(command[1:]))
+                    ):
                         return True
                     if _is_catastrophic_command(command):
                         return True

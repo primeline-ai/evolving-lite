@@ -17,7 +17,7 @@ HOOK = Path(os.environ.get(
 SPEC = importlib.util.spec_from_file_location("security_tier_check_regression", HOOK)
 CHECKER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECKER)
-TIERS = json.loads((ROOT / "hooks" / "security-tiers.json").read_text())["tiers"]
+TIERS = json.loads((ROOT / "hooks" / "security-tiers.json").read_text(encoding="utf-8"))["tiers"]
 BS = chr(92)
 
 
