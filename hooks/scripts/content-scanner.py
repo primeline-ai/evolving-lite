@@ -107,38 +107,25 @@ _CURL_QUOTED_USERPASS = (
 )
 _CURL_BARE_USERPASS = r"""(?!['"])[^\s:]*:\S+"""
 
-_ESCAPED_SPACE_OPTION = (
+_ESCAPED_OPTION = (
     r"(?<![^\s;&|`])--[\w-]*(?:password|passwd|secret|token|api-key)(?:[ \t]+|=[ \t]*)"
-    r"""(?P<value>(?:[^\s;&|`]*?|"(?:[^"\\\r\n]|\\[^ \r\n])*|'[^'\r\n]*)\\ [^\r\n]*)"""
+    r"""(?P<value>(?:[^\\\s;&|`]*\\|(?:"(?:[^"\\\r\n]|\\[^ \r\n])*|'[^'\r\n]*)\\ )[^\r\n]*)"""
 )
 _MULTI_AT_ADDRESS = (
-    r"(?<![a-z0-9+.\-])[a-z][a-z0-9+.\-]*://[^\s:/@]+:"
+    r"(?<![a-z0-9+.\-])[a-z][a-z0-9+.\-]*://[^\s:/@]*:"
     r"(?P<value>(?:[^\s/@]*@){2}@*[^\s/@][^\r\n]*)"
 )
-_COMMAND_WORD_START = r"""(?<![^\s;&|/\\`'"(=])"""
-_COMMAND_CONTINUATION = r"\\\r?\n"
-_COMMAND_GAP_UNIT = (
-    rf"{_COMMAND_CONTINUATION}"
-    r"""|\\(?:[\\'"]|(?![\\'"\r\n]))"""
-    r'''|'[^'\r\n]*'|"(?:[^"\\\r\n]|\\(?:\r?\n|[^\r\n]))*"'''
-    r"""|[^\\'";&|\r\n]"""
+# The terminal alternatives consume unsuccessful gaps so repeated command
+# words cannot restart the search over the same text.
+_MYSQL_PASSWORD = (
+    r"""(?<![\w-])(?:mysql|mariadb)[a-z0-9_-]*(?:\.exe)?['"]?(?s:.*?)"""
+    r"""(?:(?<=\s)['"]?(?-i:-p)(?P<value>\S[^\r\n]*)|\Z)"""
 )
-
-
-def _command_password(command: str, separator: str, stop: str) -> str:
-    after_command = rf"(?=(?:{_COMMAND_CONTINUATION})*[ \t])"
-    next_command = rf"{_COMMAND_WORD_START}{stop}{after_command}"
-    option = rf"[ \t](?:{_COMMAND_CONTINUATION})*(?-i:-p){separator}(?=[^\s;&|])"
-    # Consume the gap even when no value follows. Otherwise finditer can
-    # retry commands inside quotes and repeatedly scan the same suffix.
-    return (
-        rf"{_COMMAND_WORD_START}{command}{after_command}"
-        rf"(?:(?!(?:{next_command}|{option}))(?:{_COMMAND_GAP_UNIT}))*"
-        rf"(?:{option}(?P<value>[^\r\n]+))?"
-    )
-
-
-_MYSQL_COMMAND = r"(?:mysql(?:dump|admin|import|show|check)?|mariadb(?:-(?:dump|admin|import))?)(?:\.exe)?"
+_SSHPASS_PASSWORD = (
+    r"""(?<![\w-])sshpass(?![\w.-])['"]?(?:\\\r?\n|[^\r\n])*?"""
+    r"""(?:(?<=\s)['"]?(?-i:-p)(?:[ \t]|\\\r?\n)*(?P<value>(?!\\\r?\n)\S[^\r\n]*)"""
+    r"""|(?=[\r\n]|\Z|(?<![\w-])(?:ssh|scp|sftp|rsync)(?![\w-])))"""
+)
 
 # Secret / credential patterns (the "sensitive-data" half of the scanner).
 # Prefixes/headers built from fragments so the source carries no live token shape.
@@ -193,11 +180,10 @@ _SECRET_PATTERNS = [
     # At each scheme-character run, the lookahead commits to its first valid
     # scheme start. Retrying from every dot made long dotted text quadratic.
     {"id": "secret_conn_string", "regex": r"(?<![a-z0-9+.\-])(?=(?P<scheme_run>[a-z0-9+.\-]*?(?P<scheme>\b[a-z][a-z0-9+.\-]{2,})))(?P=scheme_run)://[^\s:/@]+:[^\s/@]{4,}@[^\s/]+", "severity": "HIGH", "category": "secret"},
-    {"id": "secret_escaped_space_option", "regex": _ESCAPED_SPACE_OPTION, "severity": "HIGH", "category": "secret", "redact_only": True},
+    {"id": "secret_escaped_space_option", "regex": _ESCAPED_OPTION, "severity": "HIGH", "category": "secret", "redact_only": True},
     {"id": "secret_multi_at_address", "regex": _MULTI_AT_ADDRESS, "severity": "HIGH", "category": "secret", "redact_only": True},
-    # ssh takes its own -p for the port after sshpass's options.
-    {"id": "secret_sshpass_password", "regex": _command_password("sshpass", r"[ \t]*", r"(?:sshpass|ssh)"), "severity": "HIGH", "category": "secret", "redact_only": True},
-    {"id": "secret_mysql_password", "regex": _command_password(_MYSQL_COMMAND, "", _MYSQL_COMMAND), "severity": "HIGH", "category": "secret", "redact_only": True},
+    {"id": "secret_sshpass_password", "regex": _SSHPASS_PASSWORD, "severity": "HIGH", "category": "secret", "redact_only": True},
+    {"id": "secret_mysql_password", "regex": _MYSQL_PASSWORD, "severity": "HIGH", "category": "secret", "redact_only": True},
 ]
 
 _ALL_PATTERNS = _INJECTION_PATTERNS + _SECRET_PATTERNS

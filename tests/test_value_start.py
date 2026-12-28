@@ -41,6 +41,18 @@ HIDDEN = {
     "mariadb-dump": f"mariadb-dump -p{VALUE} db",
     "mysql on Windows": f"mysql.exe -p{VALUE} db",
     "separator inside quotes": f"mysql -u 'a;b' -p{VALUE} db",
+    "quoted path of the program": f'"C:\\Program Files\\MySQL\\bin\\mysql.exe" -u root -p{VALUE} db',
+    "quoted path of sshpass": f"'/usr/bin/sshpass' -p {VALUE} ssh host",
+    "sshpass, value on the next line": f"sshpass -p \\\n  {VALUE} ssh host",
+    "quoted option": f'mysql -u root "-p{VALUE}" db',
+    "quoted option of sshpass": f'sshpass "-p{VALUE}" ssh host',
+    "escaped sign before the escaped space": f"login --{WORD} ab\\&cd\\ {VALUE}",
+    "address without a user": f"open redis://:p@{VALUE}@host/0",
+    "statement over two lines": f"mysql -u root -e 'select 1;\nselect 2' -p{VALUE} db",
+    "redirection before the option": f"mysql -u root 2>&1 -p{VALUE}",
+    "mariadb-check": f"mariadb-check -p{VALUE} db",
+    "mysqlslap": f"mysqlslap -p{VALUE}",
+    "mysql_upgrade": f"mysql_upgrade -p{VALUE}",
     "second command on the line": f"cd app && mysql -u root -p{VALUE} db",
 }
 
@@ -75,6 +87,10 @@ READABLE = [
     f"The --{WORD} option is missing in the help text",
     f"Never pass --{WORD} on the command line",
     "cp My\\ File.txt backup/",
+    "sshpass -e scp -p notes.txt host:",
+    "sshpass -e rsync -a -p notes host:",
+    "mysql -u root shop; docker run -p 8080:80 nginx",
+    "redis://localhost:6379/0",
 ]
 
 
