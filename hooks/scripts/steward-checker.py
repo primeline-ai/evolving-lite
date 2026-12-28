@@ -76,6 +76,7 @@ for _p in (str(SCRIPT_DIR / "lib"), str(_CODE_ROOT / "scripts"), str(_CODE_ROOT 
 from steward_routing import marker_is_old, write_throttle_marker  # noqa: E402
 from steward_checks import audit, followup, retirement  # noqa: E402
 from steward_checks.common import (  # noqa: E402
+    clean_for_disk,
     SCHEMA_VERSION,
     Severity,
     StewardFinding,
@@ -380,7 +381,10 @@ def write_findings_jsonl(out_path: Path, findings: list[StewardFinding]) -> None
                 "schema_version": SCHEMA_VERSION,
                 "run_at": ts,
                 "hook": MODULE_NAME,
-                **f.to_dict(),
+                **{
+                    key: clean_for_disk(value) if isinstance(value, str) else value
+                    for key, value in f.to_dict().items()
+                },
             }
             rows.append(json.dumps(row, ensure_ascii=False))
         payload = "\n".join(rows) + "\n"

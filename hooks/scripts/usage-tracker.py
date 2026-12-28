@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent / "lib"))
 from common import (
     PLUGIN_ROOT, ANALYTICS_DIR, write_sentinel,
-    safe_read_json, safe_write_json
+    clean_for_disk, safe_read_json, safe_write_json
 )
 
 
@@ -36,7 +36,7 @@ def _append_history_event(hook_input: dict, tool_name: str) -> None:
         if isinstance(tool_input, dict):
             sub = tool_input.get("subagent_type")
             if sub:
-                row["subagent_type"] = str(sub)[:60]
+                row["subagent_type"] = clean_for_disk(str(sub), 60)
         line = json.dumps(row) + "\n"
         try:
             import fcntl

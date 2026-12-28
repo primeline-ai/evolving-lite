@@ -36,10 +36,6 @@ sys.path.insert(0, str(Path(__file__).parent / "lib"))
 from common import PLUGIN_ROOT, write_sentinel  # noqa: E402
 
 MAX_CONTENT_SIZE = 100_000  # 100KB hard cap before scanning
-# Lower cap for redact_secrets: its callers persist at most 200 chars, and it
-# runs inside hooks with a 10s timeout. See the note in redact_secrets().
-MAX_REDACT_SIZE = 8_000
-
 # Fragments joined at runtime so no verbatim secret token sits in this source.
 _j = lambda *parts: "".join(parts)  # noqa: E731
 
@@ -120,7 +116,9 @@ _SECRET_PATTERNS = [
     # header.payload.signature - three base64url segments.
     {"id": "secret_jwt", "regex": r"\b" + _j("ey", "J") + r"[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b", "severity": "HIGH", "category": "secret"},
     # scheme://user:password@host - the password is inline in the URL.
-    {"id": "secret_conn_string", "regex": r"\b[a-z][a-z0-9+.\-]{2,}://[^\s:/@]+:[^\s/@]{4,}@[^\s/]+", "severity": "HIGH", "category": "secret"},
+    # At each scheme-character run, the lookahead commits to its first valid
+    # scheme start. Retrying from every dot made long dotted text quadratic.
+    {"id": "secret_conn_string", "regex": r"(?<![a-z0-9+.\-])(?=(?P<scheme_run>[a-z0-9+.\-]*?(?P<scheme>\b[a-z][a-z0-9+.\-]{2,})))(?P=scheme_run)://[^\s:/@]+:[^\s/@]{4,}@[^\s/]+", "severity": "HIGH", "category": "secret"},
 ]
 
 _ALL_PATTERNS = _INJECTION_PATTERNS + _SECRET_PATTERNS
@@ -176,14 +174,15 @@ def scan_text(content: str) -> list:
     matches = []
     for pat in _COMPILED:
         for m in pat["regex"].finditer(content):
-            s, e = max(0, m.start() - 20), min(len(content), m.end() + 20)
+            start = m.start("scheme") if pat["id"] == "secret_conn_string" else m.start()
+            s, e = max(0, start - 20), min(len(content), m.end() + 20)
             matches.append({
                 "id": pat["id"],
                 "severity": pat["severity"],
                 "category": pat["category"],
                 "context": content[s:e].replace("\n", " ").strip()[:100],
-                "in_code_fence": _in_fence(m.start(), fences),
-                "in_quote": _in_quote(content, m.start()),
+                "in_code_fence": _in_fence(start, fences),
+                "in_quote": _in_quote(content, start),
             })
     return matches
 
@@ -216,30 +215,19 @@ def redact_secrets(content: str) -> tuple:
     if not content:
         return content, []
 
-    # Scanning is bounded because it runs inside a hook with a 10s timeout, and
-    # a lens measured 14.6s on a 100k dotted string - secret_conn_string is
-    # quadratic on a long run of its host class. Blowing the timeout is not a
-    # leak (the hook dies before the write) but it silently kills the capture.
-    #
-    # TRUNCATING rather than scanning-then-keeping is what makes this safe: the
-    # callers store at most the first 200 characters, so anything past the cap
-    # was never going to be persisted, and nothing unscanned can reach disk.
-    if len(content) > MAX_REDACT_SIZE:
-        content = content[:MAX_REDACT_SIZE]
-
     spans, ids = [], []
     for pat in _COMPILED:
         if pat["category"] != "secret":
             continue
         for m in pat["regex"].finditer(content):
-            spans.append((m.start(), m.end(), pat["id"]))
+            start = m.start("scheme") if pat["id"] == "secret_conn_string" else m.start()
+            spans.append((start, m.end(), pat["id"]))
 
     if not spans:
         return content, []
 
-    # Right-to-left so earlier offsets stay valid, and skip any span already
-    # covered by a wider replacement (patterns legitimately overlap: a bearer
-    # token is also an assignment value).
+    # Patterns can overlap, for example when an assignment contains a bearer
+    # token. Merge those spans before assembling the redacted text.
     spans.sort(key=lambda s: (s[0], -s[1]))
     merged = []
     for start, end, pid in spans:
@@ -248,12 +236,14 @@ def redact_secrets(content: str) -> tuple:
             continue
         merged.append((start, end, pid))
 
-    out = content
-    for start, end, pid in reversed(merged):
-        out = out[:start] + f"[REDACTED:{pid}]" + out[end:]
+    parts = []
+    offset = 0
+    for start, end, pid in merged:
+        parts.extend((content[offset:start], f"[REDACTED:{pid}]"))
+        offset = end
         ids.append(pid)
-
-    return out, sorted(set(ids))
+    parts.append(content[offset:])
+    return "".join(parts), sorted(set(ids))
 
 
 def extract_text(tool_name: str, result) -> tuple:
@@ -295,11 +285,12 @@ def _log(tool_name: str, source: str, matches: list) -> None:
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
         act = actionable(matches)
+        clean_source, _ = redact_secrets(source or "")
         entry = {
             "timestamp": datetime.now().isoformat(),
             "hook": "content-scanner",
             "tool": tool_name,
-            "source": (source or "")[:200],
+            "source": clean_source[:200],
             "actionable_matches": len(act),
             "fenced_or_quoted": len(matches) - len(act),
             "patterns": [m["id"] for m in act],

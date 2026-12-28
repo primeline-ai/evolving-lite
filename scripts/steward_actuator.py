@@ -74,7 +74,7 @@ if str(REPO_ROOT) not in sys.path:
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-from steward_checks.common import HIGH_CONFIDENCE_MARKER  # noqa: E402
+from steward_checks.common import HIGH_CONFIDENCE_MARKER, clean_for_disk  # noqa: E402
 
 # Verification/safety-spine registry (Invariant B). FAIL-CLOSED: if the spine lib
 # is unavailable (e.g. it ships in a later phase) we cannot prove a file is NOT
@@ -178,7 +178,11 @@ def _utc_now_stamp() -> str:
 def _append_jsonl(path: Path, record: dict[str, Any]) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        line = json.dumps(record, ensure_ascii=False) + "\n"
+        clean_record = {
+            key: clean_for_disk(value) if isinstance(value, str) else value
+            for key, value in record.items()
+        }
+        line = json.dumps(clean_record, ensure_ascii=False) + "\n"
         with open(path, "a", encoding="utf-8") as fh:
             try:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
@@ -196,8 +200,8 @@ def _write_failure(error: BaseException, context: str = "") -> None:
             "ts_iso": _utc_now_iso(),
             "module": "steward_actuator",
             "error_type": type(error).__name__,
-            "error_msg": str(error)[:500],
-            "context": context[:300],
+            "error_msg": clean_for_disk(str(error), 500),
+            "context": clean_for_disk(context, 300),
         }
         _append_jsonl(FAILURES_LEDGER, entry)
     except Exception:

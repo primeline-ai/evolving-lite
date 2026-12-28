@@ -47,6 +47,7 @@ from steward_checks.common import (  # noqa: E402
     Severity,
     StewardFinding,
     add_argparse_output_flags,
+    clean_for_disk,
     load_steward_config,
     render_output,
     utc_now_iso,
@@ -101,7 +102,7 @@ def severity_from_days(days_overdue: int, upcoming_window_days: int) -> Optional
 
 def _format_title(text: str, days_overdue: int, marker_keywords: list[str]) -> str:
     """Strip markdown markers + the follow-up prefix for a clean title."""
-    cleaned = text.strip()
+    cleaned = clean_for_disk(text).strip()
     cleaned = re.sub(r"^[\-\*\+\|]+\s*", "", cleaned)
     cleaned = re.sub(r"^\[[xX ]\]\s*", "", cleaned)
     cleaned = re.sub(r"^#\d+\s+", "", cleaned)

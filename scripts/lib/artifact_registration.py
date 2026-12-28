@@ -43,10 +43,14 @@ import hashlib
 import json
 import re
 import os
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hooks" / "scripts" / "lib"))
+from common import clean_for_disk
 
 try:
     from lib.locked_json_rmw import locked_rmw_json
@@ -297,7 +301,7 @@ def extract_title(path: str) -> Optional[str]:
                 if not line:
                     break
                 if line.startswith("# "):
-                    return line[2:].strip()
+                    return clean_for_disk(line[2:].strip())
     except OSError:
         return None
     return None
@@ -549,8 +553,9 @@ def dispatch(
             _resolved_session = _rsi()
         except Exception:
             _resolved_session = None
+    stored_path = clean_for_disk(_normalize_path(path))
     result = RegistrationResult(
-        path=_normalize_path(path),
+        path=stored_path,
         artifact_type=None,
         in_scope=is_in_scope(path),
         mode=mode,
@@ -583,6 +588,14 @@ def dispatch(
     if comp_type not in MVP_TYPES:
         result.skipped_reason = "non_mvp_type_stub"
         result.targets_attempted = list(TARGETS_BY_TYPE.get(comp_type, ()))
+        result.duration_ms = (time.perf_counter() - t0) * 1000
+        if write_ledger:
+            _append_jsonl_safe(LATENCY_LEDGER, result.to_dict())
+        return result
+
+    if stored_path != _normalize_path(path):
+        # Registration targets need the original path to resolve the artifact.
+        result.skipped_reason = "path_withheld"
         result.duration_ms = (time.perf_counter() - t0) * 1000
         if write_ledger:
             _append_jsonl_safe(LATENCY_LEDGER, result.to_dict())
@@ -709,7 +722,7 @@ def _derive_route_name(path: str, comp_type: str) -> str:
 
 
 def _safe_str(exc: BaseException) -> str:
-    return f"{type(exc).__name__}: {exc}"[:300]
+    return clean_for_disk(f"{type(exc).__name__}: {exc}", 300)
 
 
 def _append_jsonl_safe(path: Path, entry: Dict[str, Any]) -> None:

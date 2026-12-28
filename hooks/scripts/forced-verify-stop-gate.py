@@ -32,6 +32,7 @@ from pathlib import Path
 # `scripts.lib.verifier.*` imports, so the plugin root (not scripts/) is on path.
 _CODE_ROOT = Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[2])
 sys.path.insert(0, str(_CODE_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
 _LEASE_PATH = _CODE_ROOT / "_graph" / "cache" / "autonom-lease.json"
 _LEASE_TTL_S = 4 * 3600  # mirrors scripts/autonom/lease.py LEASE_TTL_SECONDS
@@ -98,7 +99,7 @@ def _read_hook_input() -> dict:
     try:
         return json.loads(raw)
     except Exception:
-        return {"stop_reason": raw[:500]}
+        return {"stop_reason": raw}
 
 
 def _extract_last_text(hook_input: dict) -> str:
@@ -155,13 +156,15 @@ def _extract_markers(last_text: str):
 def _log_observation(session_id: str, claim: str, missing: list[str], mode: str) -> None:
     """Append an observation. Fail-open (never raises)."""
     try:
+        from common import clean_for_disk
+
         _OBSERVE_LEDGER.parent.mkdir(parents=True, exist_ok=True)
         rec = {
             "ts": datetime.now(timezone.utc).isoformat(),
             "session_id": session_id,
             "mode": mode,
             "missing_legs": missing,
-            "claim_excerpt": claim[:200],
+            "claim_excerpt": clean_for_disk(claim, 200),
         }
         with open(_OBSERVE_LEDGER, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")

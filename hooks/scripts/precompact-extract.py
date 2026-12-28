@@ -73,7 +73,7 @@ def extract_knowledge(parts: str | Iterable[str]) -> list:
     sentences = (
         sentence
         for part in parts
-        for line in reversed(TAG_BLOCK.sub(" ", part[:MAX_PART_CHARS]).splitlines())
+        for line in reversed(TAG_BLOCK.sub(" ", common.clean_for_disk(part, MAX_PART_CHARS)).splitlines())
         if not TAG_FRAGMENT.search(line)
         for sentence in reversed(SENTENCE_BREAK.split(line))
     )
