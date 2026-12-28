@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.1.2 (2026-12-28)
+
+Before 1.1.2, some hooks wrote text to disk without redacting it first: the
+command log (for example `npm install -g` with a token in the command), the log
+of blocked commands, sentences saved before a chat is compacted, the excerpt of
+the last answer in the stop-gate log and the address in the page-scan log. The
+files stay on your own computer. All of these now redact known credential
+formats before the text is shortened and written. If redaction is not
+available, the text is left out.
+Older entries are not changed. If you typed keys into commands, look through
+`_memory/analytics/evolution-log.jsonl`, `_memory/security/`,
+`_memory/experiences/` and `_ledgers/`.
+
 ## v1.1.1 (2026-12-28)
 
 Marketplace updates used to lose stored corrections and the session count when
