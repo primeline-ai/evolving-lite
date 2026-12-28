@@ -1,5 +1,7 @@
 # Evolving Lite
 
+A free Claude Code plugin that stores your corrections and can bring them back before a later tool call. For people who keep telling Claude the same thing. How it works: [primeline.cc/products/evolving-lite](https://primeline.cc/products/evolving-lite)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-1.1.0-green.svg)](CHANGELOG.md)
 [![Works with Claude Code](https://img.shields.io/badge/works%20with-Claude%20Code-orange.svg)](https://docs.anthropic.com/en/docs/claude-code)
