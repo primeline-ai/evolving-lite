@@ -39,7 +39,7 @@ If this is the first session ever (no progress), announce with a short, visible
 cold-start sequence so the system does not feel inert on day 1:
 
 ```
-Evolving Lite v1.1.3 | First session
+Evolving Lite v1.1.4 | First session
   [1/3] Loading {prewarmed_count} pre-warmed experiences ... ok
   [2/3] Tier 1 (Safety) active: context warnings, bash security, hook sentinels
   [3/3] Self-Star Doctor: wiring verified (run /health for the full board)

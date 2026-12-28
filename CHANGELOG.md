@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.1.4 (2026-12-29)
+
+Four ways to write a password were not recognised, so the whole password or a
+part of it could be written to disk: an option value with an escaped space, an
+address whose password contains an `@`, `sshpass -p` and `mysql -p` with the
+password attached. The files stay on your own computer.
+
+The end of such a password can not be found reliably. From its start on, the
+rest of that line is now dropped. The lines after it stay. Harmless text can go
+with it: after a `mysql` command the next `-p` with something attached counts as
+a password, even when it belongs to another command. A few rare spellings are
+still not recognised, for example a value given through the `SSHPASS` variable.
+
+Older entries are not changed. The places to look through are listed under
+v1.1.2.
+
 ## v1.1.3 (2026-12-29)
 
 No hook script started when the path of the plugin folder contained a space, for
