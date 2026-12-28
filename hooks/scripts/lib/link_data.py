@@ -217,7 +217,6 @@ def migrate(memory, destination, marker):
     linked = right_link(memory, destination)
     real_memory = os.path.lexists(memory) and not is_link(memory)
     if first or real_memory or not (destination / MANIFEST).is_file():
-        destination.mkdir(exist_ok=True)
         known = recover_manifest(destination)
         backups = sorted(memory.parent.glob(f"{BACKUP}*"), key=lambda path: (len(path.name), path.name))
         for backup in backups:
@@ -266,13 +265,13 @@ def main():
             raise ValueError("the data directory is inside the memory being moved")
     if marker.is_file() and right_link(memory, destination) and (destination / MANIFEST).is_file():
         return
+    destination.mkdir(parents=True, exist_ok=True)
     probe = root / f".link-data-probe-{uuid.uuid4().hex}"
     try:
         create_link(probe, destination)
     finally:
         if os.path.lexists(probe) and is_link(probe):
             remove_link(probe)
-    data.mkdir(parents=True, exist_ok=True)
     with data_lock(data / ".link-data.lock"):
         migrate(memory, destination, marker)
 
