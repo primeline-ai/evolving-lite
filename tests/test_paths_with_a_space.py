@@ -1,7 +1,7 @@
 """Every hook command must start from a plugin folder with a space in its path.
 
 A Windows user name such as "Jane Doe" puts one there. Without quotes the shell
-splits the path, the hook ends with "No such file" and nothing says so.
+splits the path and the hook ends with "No such file".
 """
 from __future__ import annotations
 
