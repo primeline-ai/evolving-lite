@@ -75,45 +75,37 @@ _REDACT_ASSIGNMENT = (
     + r"""|(?:\\?['"])?""" + _ASSIGNMENT_VALUE + ")"
 )
 
-_PEM_LABEL = r"(?:[A-Z0-9]+[ \t]+)*" + _j("PRIVA", "TE") + r"[ \t]+" + _j("K", "EY")
-_PUTTY_HEADER = r"PuTTY-User-Key-File-\d+\b"
-_NEXT_KEY = rf"(?:-----BEGIN\b|{_PUTTY_HEADER})"
-_KEY_BREAK = r"(?:\r\n|\r(?!\n)|\n|\\r\\n|\\n)"
-_KEY_LINE_END = rf"(?={_KEY_BREAK}|\Z)"
-_KEY_LINE_TEXT = rf"(?:(?!{_KEY_BREAK}|{_NEXT_KEY})[^\r\n])*"
-_NEXT_KEY_LINE = rf"(?:[ \t]*{_KEY_BREAK})+[ \t]*"
+_PEM_LABEL = r"(?:\s+[A-Z0-9]+)*\s+" + _j("PRIVA", "TE") + r"\s+" + _j("K", "EY")
+_PEM_HEADER = rf"-----BEGIN{_PEM_LABEL}-----"
+_PUTTY_HEADER = r"PuTTY-User-Key-File-\d"
+_NEXT_KEY = rf"(?:{_PEM_HEADER}|{_PUTTY_HEADER})"
+# Allow literal \n and \r\n escapes in the gap between base64 runs.
+_KEY_GAP = r"(?a:[^a-z]|(?<=\\)(?:n|r(?=\\n))){0,12}?"
+_KEY_RUNS = rf"(?:{_KEY_GAP}(?a:[a-z0-9+/]{{16,}})={{0,2}})*"
 
 
-def _key_body(end: str, fields: str) -> str:
-    # Try the footer without scanning past the next key header. For a truncated
-    # paste, consume consecutive key lines and trailing base64 runs.
-    full = rf"(?:(?!{_NEXT_KEY})[\s\S])*?{end}"
-    base64 = r"[A-Za-z0-9+/]"
-    field = rf"(?:{fields}):{_KEY_LINE_TEXT}"
-    line = rf"(?:{field}|{base64}{{4,}}={{0,2}}[ \t]*{_KEY_LINE_END})"
-    short_line = rf"{base64}{{1,3}}={{0,2}}[ \t]*{_KEY_LINE_END}"
-    lines = rf"(?:(?:{_NEXT_KEY_LINE}{line})+(?:{_NEXT_KEY_LINE}{short_line})?)?"
-    # Count the letters in literal newline escapes as separator characters.
-    escaped_break_letter = r"(?<=\\)(?:n|r(?=\\n))"
-    separator = rf"(?:(?!{_NEXT_KEY})(?:[\W_]|{escaped_break_letter})){{0,12}}?"
-    runs = rf"(?:{separator}{base64}{{16,}}={{0,2}})*"
-    return rf"(?:{full}|{lines}{runs})"
+def _key_pattern(header: str, end: str) -> str:
+    # Capture the body without consuming it so a header inside the 4,000
+    # character window still gets its own match.
+    return (
+        rf"{header}(?=(?P<key_body>"
+        rf"[\s\S]{{0,4000}}?(?:{end}|\Z)"
+        rf"|(?:(?!{_NEXT_KEY})[\s\S])*?{end}"
+        rf"|(?P<key_cut>[\s\S]{{4000}}{_KEY_RUNS})))"
+    )
 
 
-_PEM_KEY = rf"-----BEGIN[ \t]+(?P<pem_label>{_PEM_LABEL})-----" + _key_body(
-    r"-----END[ \t]+(?P=pem_label)-----", r"Proc-Type|DEK-Info",
-)
-_PUTTY_KEY = _PUTTY_HEADER + r"(?::(?:[ \t]*[\w@.+-]+)?)?" + _key_body(
-    rf"Private-MAC:{_KEY_LINE_TEXT}",
-    r"Encryption|Comment|Public-Lines|Private-Lines|Private-Hash|Key-Derivation"
-    r"|Argon2-(?:Memory|Passes|Parallelism|Salt)",
-)
+_PEM_KEY = _key_pattern(_PEM_HEADER, rf"-----END{_PEM_LABEL}-----")
+_PUTTY_KEY = _key_pattern(_PUTTY_HEADER, r"Private-MAC:")
 
 _OPTION_VALUE = (
-    r"""(?!-)[^\s'"]{12,}|"(?!-)(?:[^"\\\s]|\\[^\s]){12,}"|'(?!-)[^'\s]{12,}'"""
+    r"""(?!-)[^\s'"]{12,}|"(?!-)(?:[^"\\\r\n]|\\[^\r\n]){12,}"|'(?!-)[^'\r\n]{12,}'"""
 )
-_CURL_QUOTED_USERPASS = r""""(?:[^":\\\r\n]|\\[^:\r\n])+:(?:[^"\\\r\n]|\\[^\r\n])+"|'[^':\r\n]+:[^'\r\n]+'"""
-_CURL_BARE_USERPASS = r"""(?!['"])[^\s:]+:\S+"""
+_CURL_QUOTED_USERPASS = (
+    r""""(?:[^":\\\r\n]|\\[^:\r\n])*(?::(?:[^"\\\r\n]|\\[^\r\n])+"|":\S+)"""
+    r"""|'[^':\r\n]*(?::[^'\r\n]+'|':\S+)"""
+)
+_CURL_BARE_USERPASS = r"""(?!['"])[^\s:]*:\S+"""
 
 # Secret / credential patterns (the "sensitive-data" half of the scanner).
 # Prefixes/headers built from fragments so the source carries no live token shape.
@@ -134,8 +126,8 @@ _SECRET_PATTERNS = [
     # Basic is base64(user:pass) - just as much a credential as Bearer, and it
     # was not covered. `curl -u user:pass` too.
     {"id": "secret_bearer", "regex": r"\b(?:Bearer|Basic)\s+[A-Za-z0-9_\-\.\+/=]{16,}", "severity": "MEDIUM", "category": "secret"},
-    {"id": "secret_curl_userpass", "regex": r"""(?:^|\s)-u\s+(?!['"])[^\s:]+:[^\s]{4,}""", "severity": "HIGH", "category": "secret"},
-    {"id": "secret_curl_short_userpass", "regex": r"(?<!\S)-u(?:[ \t]*(?:" + _CURL_QUOTED_USERPASS + ")|" + _CURL_BARE_USERPASS + ")", "severity": "HIGH", "category": "secret", "redact_only": True},
+    {"id": "secret_curl_userpass", "regex": r"(?:^|\s)-u\s+[^\s:]+:[^\s]{4,}", "severity": "HIGH", "category": "secret"},
+    {"id": "secret_curl_short_userpass", "regex": r"(?<!\S)-u[ \t]*(?:" + _CURL_QUOTED_USERPASS + "|" + _CURL_BARE_USERPASS + ")", "severity": "HIGH", "category": "secret", "redact_only": True},
     {"id": "secret_curl_long_userpass", "regex": r"(?:^|\s)--(?:proxy-)?user(?:\s+|=)(?:" + _CURL_QUOTED_USERPASS + "|" + _CURL_BARE_USERPASS + ")", "severity": "HIGH", "category": "secret", "redact_only": True},
     # `sk-` alone could not cross a hyphen, so every modern OpenAI/Anthropic
     # shape (sk-proj-, sk-ant-api03-, sk-svcacct-) slipped past the {20,}.
@@ -172,6 +164,7 @@ _SECRET_PATTERNS = [
 
 _ALL_PATTERNS = _INJECTION_PATTERNS + _SECRET_PATTERNS
 _MATCH_START_GROUPS = {"secret_conn_string": "scheme", "secret_jwt": "jwt"}
+_MATCH_END_GROUPS = {"secret_private_key": "key_body", "secret_putty_key": "key_body"}
 
 
 def _compile(patterns: list) -> list:
@@ -186,6 +179,24 @@ def _compile(patterns: list) -> list:
 
 
 _COMPILED = _compile(_ALL_PATTERNS)
+
+
+def _match_spans(content: str, pat: dict):
+    start_group = _MATCH_START_GROUPS.get(pat["id"], 0)
+    end_group = _MATCH_END_GROUPS.get(pat["id"], 0)
+    putty = pat["id"] == "secret_putty_key"
+    line_end = -1
+    for match in pat["regex"].finditer(content):
+        end = match.end(end_group)
+        if putty and match.start("key_cut") == -1:
+            # The legacy Private-MAC footer includes the rest of the line.
+            # Find its end once even if several matches share that line.
+            if end > line_end:
+                line_end = content.find("\n", end)
+                if line_end == -1:
+                    line_end = len(content)
+            end = line_end
+        yield match.start(start_group), end
 
 
 def detect_code_fences(content: str) -> list:
@@ -228,9 +239,12 @@ def scan_text(content: str) -> list:
     for pat in _COMPILED:
         if pat.get("redact_only"):
             continue
-        for m in pat["regex"].finditer(content):
-            start = m.start(_MATCH_START_GROUPS.get(pat["id"], 0))
-            s, e = max(0, start - 20), min(len(content), m.end() + 20)
+        previous_end = 0
+        for start, end in _match_spans(content, pat):
+            if start < previous_end:
+                continue
+            previous_end = end
+            s, e = max(0, start - 20), min(len(content), end + 20)
             matches.append({
                 "id": pat["id"],
                 "severity": pat["severity"],
@@ -274,9 +288,8 @@ def redact_secrets(content: str) -> tuple:
     for pat in _COMPILED:
         if pat["category"] != "secret":
             continue
-        for m in pat["regex"].finditer(content):
-            start = m.start(_MATCH_START_GROUPS.get(pat["id"], 0))
-            spans.append((start, m.end(), pat["id"]))
+        for start, end in _match_spans(content, pat):
+            spans.append((start, end, pat["id"]))
 
     if not spans:
         return content, []
