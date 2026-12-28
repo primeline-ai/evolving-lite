@@ -76,8 +76,6 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR.parent) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR.parent))
 
-sys.path.insert(0, str(SCRIPT_DIR.parent / "hooks" / "scripts" / "lib"))
-from common import clean_for_disk
 from scripts.lib.cache_writer import atomic_write_json  # noqa: E402
 from scripts.lib.delegation_outcomes import (  # noqa: E402
     _is_valid_was_delegated,
@@ -682,16 +680,15 @@ def main():
             "ts": started_at,
             "duration_ms": round((time.monotonic() - start) * 1000, 3),
             "events_read": 0,
-            "systems_requested": [clean_for_disk(system_filter)],
+            "systems_requested": [system_filter],
             "dry_run": dry_run,
             "outputs_written": [],
             "success": False,
-            "error": clean_for_disk(f"unknown_system:{system_filter}"),
-            "trigger": clean_for_disk(trigger),
+            "error": f"unknown_system:{system_filter}",
+            "trigger": trigger,
         })
         sys.exit(1)
 
-    trigger = clean_for_disk(trigger)
     try:
         cfg = load_config(root)
         events = read_ledger(ledger_path)
@@ -760,8 +757,8 @@ def main():
             "dry_run": dry_run,
             "outputs_written": [],
             "success": False,
-            "error": clean_for_disk(f"{type(exc).__name__}: {exc}"),
-            "traceback": clean_for_disk(traceback.format_exc()),
+            "error": f"{type(exc).__name__}: {exc}",
+            "traceback": traceback.format_exc(),
             "trigger": trigger,
         })
         raise

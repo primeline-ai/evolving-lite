@@ -56,9 +56,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hooks" / "scripts" / "lib"))
-from common import clean_for_disk
-
 
 def _project_dir() -> Path:
     """Data root: plugin root (env) > project dir (env) > walk-up > cwd."""
@@ -213,7 +210,7 @@ class _Tracker:
 
     def set_error(self, msg: str) -> None:
         # Keep error short to bound ledger row size.
-        self.error = clean_for_disk(msg or "", 200)
+        self.error = (msg or "")[:200]
 
     def add_meta(self, **kwargs: Any) -> None:
         # meta is for caller-supplied bookkeeping (eg. action, reason).
@@ -309,7 +306,7 @@ def record_invocation(
         "session": sid,
         "duration_ms": round(duration_ms, 4),
         "exit_code": int(exit_code),
-        "error": clean_for_disk(error) if error is not None else None,
+        "error": error,
     }
     if meta:
         row["meta"] = meta

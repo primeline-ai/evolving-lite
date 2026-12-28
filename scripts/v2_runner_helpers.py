@@ -35,8 +35,6 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR.parent) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR.parent))
 
-sys.path.insert(0, str(SCRIPT_DIR.parent / "hooks" / "scripts" / "lib"))
-from common import clean_for_disk
 from scripts.lib.plugin_paths import plugin_root  # noqa: E402
 
 ROOT = plugin_root()
@@ -132,10 +130,10 @@ def cmd_habituate(args) -> int:
     if args.gated and not _v2_canary_enabled():
         print(json.dumps({"skipped": "v2_canary_mode=false"}))
         return 0
-    if not args.task_type:
+    task_type = args.task_type
+    if not task_type:
         print("ERROR: --task-type required", file=sys.stderr)
         return 1
-    task_type = clean_for_disk(args.task_type)
     data = _read_habituation()
     data["counts"][task_type] = data["counts"].get(task_type, 0) + 1
     data["last_seen"][task_type] = datetime.now(timezone.utc).isoformat()

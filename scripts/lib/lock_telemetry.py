@@ -58,9 +58,6 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hooks" / "scripts" / "lib"))
-from common import clean_for_disk
-
 
 # Threshold below which lock acquisition is treated as uncontended and
 # the row is dropped. Override via env var; "0" records everything.
@@ -126,9 +123,9 @@ def _relativize_target(target: Path) -> str:
     Truncate aggressively long paths to keep rows compact."""
     try:
         rel = target.resolve().relative_to(_project_dir().resolve())
-        return clean_for_disk(str(rel), 256)
+        return str(rel)[:256]
     except (ValueError, OSError):
-        return clean_for_disk(str(target), 256)
+        return str(target)[:256]
 
 
 def _append_row(row: Dict[str, Any]) -> None:

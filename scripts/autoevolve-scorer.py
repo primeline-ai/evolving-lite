@@ -45,9 +45,6 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR.parent) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR.parent))
 
-sys.path.insert(0, str(SCRIPT_DIR.parent / "hooks" / "scripts" / "lib"))
-from common import clean_for_disk
-
 from scripts.lib.plugin_paths import plugin_root  # noqa: E402
 
 
@@ -397,9 +394,6 @@ def record_rejected_mutation(root, target, run_id, mutation_description,
         ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         out_dir = Path(root) / "_autoevolve" / "rejected"
         out_dir.mkdir(parents=True, exist_ok=True)
-        clean_target = clean_for_disk(target)
-        if clean_target != target:
-            return None
         out_path = out_dir / f"{ts}-{target}.json"
         try:
             score_before_f = float(score_before)
@@ -414,11 +408,11 @@ def record_rejected_mutation(root, target, run_id, mutation_description,
             "target": target,
             "run_id": run_id,
             "source_config_hash": source_config_hash,
-            "mutation_description": clean_for_disk(mutation_description),
+            "mutation_description": mutation_description,
             "score_before": score_before_f,
             "score_after": score_after_f,
             "delta": delta,
-            "reject_reason": clean_for_disk(reject_reason),
+            "reject_reason": reject_reason,
         }
         save_json(out_path, entry)
         return out_path
