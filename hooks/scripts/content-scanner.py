@@ -107,6 +107,39 @@ _CURL_QUOTED_USERPASS = (
 )
 _CURL_BARE_USERPASS = r"""(?!['"])[^\s:]*:\S+"""
 
+_ESCAPED_SPACE_OPTION = (
+    r"(?<![^\s;&|`])--[\w-]*(?:password|passwd|secret|token|api-key)(?:[ \t]+|=[ \t]*)"
+    r"""(?P<value>(?:[^\s;&|`]*?|"(?:[^"\\\r\n]|\\[^ \r\n])*|'[^'\r\n]*)\\ [^\r\n]*)"""
+)
+_MULTI_AT_ADDRESS = (
+    r"(?<![a-z0-9+.\-])[a-z][a-z0-9+.\-]*://[^\s:/@]+:"
+    r"(?P<value>(?:[^\s/@]*@){2}@*[^\s/@][^\r\n]*)"
+)
+_COMMAND_WORD_START = r"""(?<![^\s;&|/\\`'"(=])"""
+_COMMAND_CONTINUATION = r"\\\r?\n"
+_COMMAND_GAP_UNIT = (
+    rf"{_COMMAND_CONTINUATION}"
+    r"""|\\(?:[\\'"]|(?![\\'"\r\n]))"""
+    r'''|'[^'\r\n]*'|"(?:[^"\\\r\n]|\\(?:\r?\n|[^\r\n]))*"'''
+    r"""|[^\\'";&|\r\n]"""
+)
+
+
+def _command_password(command: str, separator: str, stop: str) -> str:
+    after_command = rf"(?=(?:{_COMMAND_CONTINUATION})*[ \t])"
+    next_command = rf"{_COMMAND_WORD_START}{stop}{after_command}"
+    option = rf"[ \t](?:{_COMMAND_CONTINUATION})*(?-i:-p){separator}(?=[^\s;&|])"
+    # Consume the gap even when no value follows. Otherwise finditer can
+    # retry commands inside quotes and repeatedly scan the same suffix.
+    return (
+        rf"{_COMMAND_WORD_START}{command}{after_command}"
+        rf"(?:(?!(?:{next_command}|{option}))(?:{_COMMAND_GAP_UNIT}))*"
+        rf"(?:{option}(?P<value>[^\r\n]+))?"
+    )
+
+
+_MYSQL_COMMAND = r"(?:mysql(?:dump|admin|import|show|check)?|mariadb(?:-(?:dump|admin|import))?)(?:\.exe)?"
+
 # Secret / credential patterns (the "sensitive-data" half of the scanner).
 # Prefixes/headers built from fragments so the source carries no live token shape.
 _SECRET_PATTERNS = [
@@ -160,10 +193,22 @@ _SECRET_PATTERNS = [
     # At each scheme-character run, the lookahead commits to its first valid
     # scheme start. Retrying from every dot made long dotted text quadratic.
     {"id": "secret_conn_string", "regex": r"(?<![a-z0-9+.\-])(?=(?P<scheme_run>[a-z0-9+.\-]*?(?P<scheme>\b[a-z][a-z0-9+.\-]{2,})))(?P=scheme_run)://[^\s:/@]+:[^\s/@]{4,}@[^\s/]+", "severity": "HIGH", "category": "secret"},
+    {"id": "secret_escaped_space_option", "regex": _ESCAPED_SPACE_OPTION, "severity": "HIGH", "category": "secret", "redact_only": True},
+    {"id": "secret_multi_at_address", "regex": _MULTI_AT_ADDRESS, "severity": "HIGH", "category": "secret", "redact_only": True},
+    # ssh takes its own -p for the port after sshpass's options.
+    {"id": "secret_sshpass_password", "regex": _command_password("sshpass", r"[ \t]*", r"(?:sshpass|ssh)"), "severity": "HIGH", "category": "secret", "redact_only": True},
+    {"id": "secret_mysql_password", "regex": _command_password(_MYSQL_COMMAND, "", _MYSQL_COMMAND), "severity": "HIGH", "category": "secret", "redact_only": True},
 ]
 
 _ALL_PATTERNS = _INJECTION_PATTERNS + _SECRET_PATTERNS
-_MATCH_START_GROUPS = {"secret_conn_string": "scheme", "secret_jwt": "jwt"}
+_MATCH_START_GROUPS = {
+    "secret_conn_string": "scheme",
+    "secret_jwt": "jwt",
+    "secret_escaped_space_option": "value",
+    "secret_multi_at_address": "value",
+    "secret_sshpass_password": "value",
+    "secret_mysql_password": "value",
+}
 _MATCH_END_GROUPS = {"secret_private_key": "key_body", "secret_putty_key": "key_body"}
 
 
@@ -187,6 +232,9 @@ def _match_spans(content: str, pat: dict):
     putty = pat["id"] == "secret_putty_key"
     line_end = -1
     for match in pat["regex"].finditer(content):
+        start = match.start(start_group)
+        if start == -1:
+            continue
         end = match.end(end_group)
         if putty and match.start("key_cut") == -1:
             # The legacy Private-MAC footer includes the rest of the line.
@@ -196,7 +244,7 @@ def _match_spans(content: str, pat: dict):
                 if line_end == -1:
                     line_end = len(content)
             end = line_end
-        yield match.start(start_group), end
+        yield start, end
 
 
 def detect_code_fences(content: str) -> list:

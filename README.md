@@ -3,7 +3,7 @@
 A free Claude Code plugin that stores your corrections and can bring them back before a later tool call. For people who keep telling Claude the same thing. How it works: [primeline.cc/products/evolving-lite](https://primeline.cc/products/evolving-lite)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.1.3-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.1.4-green.svg)](CHANGELOG.md)
 [![Works with Claude Code](https://img.shields.io/badge/works%20with-Claude%20Code-orange.svg)](https://docs.anthropic.com/en/docs/claude-code)
 
 
@@ -122,7 +122,7 @@ the session you are in.
 On first start:
 
 ```
-Evolving Lite v1.1.3 | Session 1 | Tier 1 (Safety) | 20 experiences
+Evolving Lite v1.1.4 | Session 1 | Tier 1 (Safety) | 20 experiences
 ```
 
 ### If you installed it from a plugin marketplace
@@ -288,7 +288,7 @@ Start without extras. Add what you need when you need it.
 - **No settings.json modification.** Standard Claude Code plugin system - nothing injected.
 - **10-tier bash security.** From blocking `rm -rf /` and reverse shells to logging `npm install -g`.
 - **Sentinel verification.** Some hooks write a sentinel file as proof they ran. The health-monitor agent flags missing sentinel files.
-- **Known credential formats are redacted before text is written.** Every hook that stores your prompts, commands, addresses or parts of the chat runs that text through one shared pattern set first, then shortens it: cloud access keys, whole private-key blocks, JWTs, bearer and basic auth, connection strings with an inline password, vendor tokens (GitHub, Slack, Google, Stripe, Twilio, GitLab, npm, DigitalOcean, SendGrid, Shopify) and `api_key=` / `password=` / `token=` / `AccountKey=` style assignments, also in JSON or as an option (`--token VALUE`). **Known gaps:** only these forms are recognised, a credential written in any other way is stored as it is. A bare high-entropy string with no keyword and no vendor prefix - a naked hex or base64 key on its own - is not matched, because catching it needs entropy guessing that would also flag ordinary text. A value under 12 characters after a keyword is not matched either. Treat `_memory/` as you would any other local file.
+- **Known credential formats are redacted before text is written.** Every hook that stores your prompts, commands, addresses or parts of the chat runs that text through one shared pattern set first, then shortens it: cloud access keys, whole private-key blocks, JWTs, bearer and basic auth, connection strings with an inline password, vendor tokens (GitHub, Slack, Google, Stripe, Twilio, GitLab, npm, DigitalOcean, SendGrid, Shopify) and `api_key=` / `password=` / `token=` / `AccountKey=` style assignments, also in JSON or as an option (`--token VALUE`). Passwords given to `sshpass -p` and `mysql -p` are recognised too. For those two, for an option value with an escaped space and for an address whose password contains an `@`, the rest of the line is dropped. **Known gaps:** only these forms are recognised, a credential written in any other way is stored as it is. A bare high-entropy string with no keyword and no vendor prefix - a naked hex or base64 key on its own - is not matched, because catching it needs entropy guessing that would also flag ordinary text. A value under 12 characters after a keyword is not matched either. Treat `_memory/` as you would any other local file.
 - **Full transparency.** Run `/evolution` anytime. Read `_memory/` - it's all JSON and markdown.
 
 ## FAQ
