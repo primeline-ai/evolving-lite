@@ -4,12 +4,17 @@
 
 # Resolve plugin root from this script's location (scripts/ -> hooks/ -> root)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PLUGIN_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+PLUGIN_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 
 # Validate plugin structure
 if [[ ! -f "${PLUGIN_ROOT}/.claude-plugin/plugin.json" ]]; then
   echo '{"systemMessage": "WARNING: Evolving Lite plugin.json not found.", "continue": true}'
   exit 0
+fi
+
+if [[ -n "${CLAUDE_PLUGIN_DATA:-}" && "${PLUGIN_ROOT%/*/*/*}" == */cache &&
+      ! -f "$PLUGIN_ROOT/_memory/.data-home" ]]; then
+  bash "$SCRIPT_DIR/run-py.sh" --link-data "$PLUGIN_ROOT" </dev/null >/dev/null || true
 fi
 
 # Version comes from the manifest, never a second hardcoded copy. The banner

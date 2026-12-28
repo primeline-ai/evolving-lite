@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.1 (2026-12-28)
+
+Marketplace updates used to lose stored corrections and the session count when
+Claude Code replaced the plugin folder. Starting with 1.1.1, these are kept in
+the plugin data directory and survive updates. Git clone installs were never
+affected.
+
 ## v1.1.0 (2026-06-13) - Self-* organism
 
 The complete self-improving loop, ported and genericized from the production Evolving

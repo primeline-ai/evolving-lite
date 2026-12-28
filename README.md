@@ -3,7 +3,7 @@
 A free Claude Code plugin that stores your corrections and can bring them back before a later tool call. For people who keep telling Claude the same thing. How it works: [primeline.cc/products/evolving-lite](https://primeline.cc/products/evolving-lite)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.1.0-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.1.1-green.svg)](CHANGELOG.md)
 [![Works with Claude Code](https://img.shields.io/badge/works%20with-Claude%20Code-orange.svg)](https://docs.anthropic.com/en/docs/claude-code)
 
 
@@ -40,7 +40,7 @@ scratch copy, so it never touches your real data.
 
 Most Claude Code tools add features. Evolving Lite adds **feedback loops**.
 
-**It learns from corrections.** From session 3, say "You keep forgetting to check tsconfig first" and the detector recognises the repeat signal and stores it as an experience. From session 10, before Claude runs a Write, Edit, Bash or Task call, the system compares that call's input against your stored experiences and can add up to two matching ones to Claude's context. Matching needs at least two shared keywords, so it is a real filter, not a guarantee. The store lives with the plugin install, so projects sharing that install share it.
+**It learns from corrections.** From session 3, say "You keep forgetting to check tsconfig first" and the detector recognises the repeat signal and stores it as an experience. From session 10, before Claude runs a Write, Edit, Bash or Task call, the system compares that call's input against your stored experiences and can add up to two matching ones to Claude's context. Matching needs at least two shared keywords, so it is a real filter, not a guarantee. The store lives with the plugin install or in its marketplace data folder, so projects sharing that install share it.
 
 **It activates progressively.** Session 1: safety net only. Session 3: learning kicks in. Session 10: deep memory. You're never overwhelmed, and each tier earns trust before the next one activates.
 
@@ -122,8 +122,15 @@ the session you are in.
 On first start:
 
 ```
-Evolving Lite v1.1.0 | Session 1 | Tier 1 (Safety) | 20 experiences
+Evolving Lite v1.1.1 | Session 1 | Tier 1 (Safety) | 20 experiences
 ```
+
+### If you installed it from a plugin marketplace
+
+Stored corrections and the session count live in `~/.claude/plugins/data/` and
+survive updates. Self-tuned routing settings in `_graph/cache` start again from
+the shipped values with each new version. `claude plugin uninstall` deletes your
+stored data unless you add `--keep-data`.
 
 ### Requirements
 
@@ -325,7 +332,7 @@ The archival hook moves session summaries older than 30 days. It also archives e
 <details>
 <summary><strong>Can I go back to vanilla Claude Code?</strong></summary>
 
-Anytime. Delete `~/.claude/skills/evolving-lite`. Your experiences stay as JSON files inside that folder, so copy them out first if you want to keep them - keep them for later or delete the folder for clean removal.
+Anytime. For a marketplace install, use `claude plugin uninstall` with `--keep-data` to keep your experiences. For a git clone, delete `~/.claude/skills/evolving-lite`. Your experiences stay as JSON files inside that folder, so copy them out first if you want to keep them - keep them for later or delete the folder for clean removal.
 </details>
 
 ## Upgrading from Starter System
@@ -336,7 +343,7 @@ Your existing memory files are compatible - clone Evolving Lite into `~/.claude/
 
 ## Uninstall
 
-Delete `~/.claude/skills/evolving-lite`. Done. Your memory data lives inside that folder, so move it elsewhere first if you might come back.
+For a marketplace install, use `claude plugin uninstall` and add `--keep-data` to save your memory data. For a git clone, delete `~/.claude/skills/evolving-lite`. Your memory data lives inside that folder, so move it elsewhere first if you might come back.
 
 ## License
 

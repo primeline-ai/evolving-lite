@@ -41,5 +41,6 @@ https://github.com/primeline-ai/evolving-lite"
 
 ## If not a git repo
 
-"This installation is not a git clone. To enable updates, reinstall via:
-git clone https://github.com/primeline-ai/evolving-lite ~/.claude-plugins/evolving-lite"
+This installation came from a plugin marketplace. Run `claude plugin list` to
+find the marketplace name. Run `claude plugin update evolving-lite@<marketplace>`
+and restart Claude Code. Stored corrections are kept.
