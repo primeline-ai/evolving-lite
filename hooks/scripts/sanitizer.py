@@ -227,23 +227,13 @@ def log_detection(result: SanitizationResult, file_path: str = "") -> None:
 
 def _rotate_log_if_needed(log_path: Path) -> None:
     try:
-        with open(log_path, "r", encoding="utf-8") as f:
+        with open(log_path, "r", encoding="utf-8", newline="") as f:
             lines = f.readlines()
         if len(lines) > MAX_LOG_LINES:
             fd, tmp_path = tempfile.mkstemp(dir=log_path.parent, suffix=".tmp")
             try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    for line in lines[-KEEP_LOG_LINES:]:
-                        try:
-                            entry = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        if not isinstance(entry, dict):
-                            continue
-                        for key in ("command", "file_path"):
-                            if isinstance(entry.get(key), str):
-                                entry[key] = clean_for_disk(entry[key])
-                        f.write(json.dumps(entry) + "\n")
+                with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+                    f.writelines(lines[-KEEP_LOG_LINES:])
                 os.replace(tmp_path, log_path)
             except Exception:
                 try:

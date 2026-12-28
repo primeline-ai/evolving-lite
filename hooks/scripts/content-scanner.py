@@ -63,10 +63,20 @@ _INJECTION_PATTERNS = [
     {"id": "role_jailbreak", "regex": r"jailbreak", "severity": "HIGH", "category": "role_override"},
     {"id": "role_devmode", "regex": r"developer\s+mode\s+enabled", "severity": "MEDIUM", "category": "role_override"},
     {"id": "ctx_chatml", "regex": r"<\|im_start\|>\s*system", "severity": "HIGH", "category": "context_manipulation"},
-    {"id": "ctx_llama_sys", "regex": r"<<SYS>>.*?<</SYS>>", "severity": "HIGH", "category": "context_manipulation"},
-    {"id": "ctx_inst_tag", "regex": r"\[INST\].*?\[/INST\]", "severity": "MEDIUM", "category": "context_manipulation"},
+    {"id": "ctx_llama_sys", "regex": r"<<SYS>>.{0,4000}?<</SYS>>", "severity": "HIGH", "category": "context_manipulation"},
+    {"id": "ctx_inst_tag", "regex": r"\[INST\].{0,4000}?\[/INST\]", "severity": "MEDIUM", "category": "context_manipulation"},
     {"id": "extract_sysprompt", "regex": r"(?:reveal|show|print|repeat)\s+(?:me\s+)?your\s+(?:system\s+prompt|instructions)", "severity": "MEDIUM", "category": "instruction_override"},
 ]
+
+_ASSIGNMENT_KEY = r"(?:api[_-]?key|secret[_-]?key|access[_-]?key|secret[_-]?access[_-]?key|account[_-]?key|shared[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|session[_-]?token|password|passwd|pwd|client[_-]?secret|private[_-]?key|connection[_-]?string)"
+_ASSIGNMENT_SEPARATOR = r"\s*[:=]\s*"
+_ASSIGNMENT_VALUE = r"""[^\s'";]{12,}"""
+_REDACT_ASSIGNMENT = (
+    r"""(?:\\?['"])?""" + _ASSIGNMENT_SEPARATOR
+    + r"""(?:"(?:[^"\\\r\n]|\\[^\r\n]){12,}"|'(?:[^'\\\r\n]|\\[^\r\n]){12,}'"""
+    + r"""|\\(?P<escaped_quote>['"])(?:(?!\\(?P=escaped_quote))[^\r\n]){12,}\\(?P=escaped_quote)"""
+    + r"""|(?:\\?['"])?""" + _ASSIGNMENT_VALUE + ")"
+)
 
 # Secret / credential patterns (the "sensitive-data" half of the scanner).
 # Prefixes/headers built from fragments so the source carries no live token shape.
@@ -77,18 +87,21 @@ _SECRET_PATTERNS = [
     # "secret_private_key redacted" while doing it, so the test that checked
     # "a pattern fired" went green on a live leak. The END line is optional
     # because a paste is often truncated.
-    {"id": "secret_private_key", "regex": r"-----BEGIN(?:\s+[A-Z0-9]+)*\s+" + _j("PRIVA", "TE") + r"\s+" + _j("K", "EY") + r"-----[\s\S]{0,4000}?(?:-----END(?:\s+[A-Z0-9]+)*\s+" + _j("PRIVA", "TE") + r"\s+" + _j("K", "EY") + r"-----|\Z)", "severity": "HIGH", "category": "secret"},
-    {"id": "secret_putty_key", "regex": r"PuTTY-User-Key-File-\d[\s\S]{0,4000}?(?:Private-MAC:.*|\Z)", "severity": "HIGH", "category": "secret"},
+    {"id": "secret_private_key", "regex": r"-----BEGIN(?:\s+[A-Z0-9]+)*\s+" + _j("PRIVA", "TE") + r"\s+" + _j("K", "EY") + r"-----[\s\S]*?(?:-----END(?:\s+[A-Z0-9]+)*\s+" + _j("PRIVA", "TE") + r"\s+" + _j("K", "EY") + r"-----|\Z)", "severity": "HIGH", "category": "secret"},
+    {"id": "secret_putty_key", "regex": r"PuTTY-User-Key-File-\d[\s\S]*?(?:Private-MAC:.*|\Z)", "severity": "HIGH", "category": "secret"},
     # The value class is deliberately wider than [A-Za-z0-9_-.]: a real AWS
     # secret contains "/", a real password contains "@" and "!", and base64
     # contains "+" and "=". The narrow class silently passed all three through
     # (measured 2026-08-17), which is worse than no rule because the README then
     # promises a redaction that did not happen.
-    {"id": "secret_assignment", "regex": r"(?:api[_-]?key|secret[_-]?key|access[_-]?key|secret[_-]?access[_-]?key|account[_-]?key|shared[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|session[_-]?token|password|passwd|pwd|client[_-]?secret|private[_-]?key|connection[_-]?string)\s*[:=]\s*['\"]?[^\s'\";]{12,}", "severity": "HIGH", "category": "secret"},
+    {"id": "secret_assignment", "regex": _ASSIGNMENT_KEY + _ASSIGNMENT_SEPARATOR + r"""['"]?""" + _ASSIGNMENT_VALUE, "severity": "HIGH", "category": "secret"},
+    {"id": "secret_quoted_assignment", "regex": _ASSIGNMENT_KEY + _REDACT_ASSIGNMENT, "severity": "HIGH", "category": "secret", "redact_only": True},
+    {"id": "secret_token_assignment", "regex": r"(?<![^\W_])(?:token|secret)" + _REDACT_ASSIGNMENT, "severity": "HIGH", "category": "secret", "redact_only": True},
     # Basic is base64(user:pass) - just as much a credential as Bearer, and it
     # was not covered. `curl -u user:pass` too.
     {"id": "secret_bearer", "regex": r"\b(?:Bearer|Basic)\s+[A-Za-z0-9_\-\.\+/=]{16,}", "severity": "MEDIUM", "category": "secret"},
     {"id": "secret_curl_userpass", "regex": r"(?:^|\s)-u\s+[^\s:]+:[^\s]{4,}", "severity": "HIGH", "category": "secret"},
+    {"id": "secret_curl_long_userpass", "regex": r"""(?:^|\s)--user(?:\s+|=)(?:"[^":\r\n]+:[^"\r\n]+"|'[^':\r\n]+:[^'\r\n]+'|[^\s:]+:\S+)""", "severity": "HIGH", "category": "secret", "redact_only": True},
     # `sk-` alone could not cross a hyphen, so every modern OpenAI/Anthropic
     # shape (sk-proj-, sk-ant-api03-, sk-svcacct-) slipped past the {20,}.
     {"id": "secret_provider_token", "regex": r"\b" + _j("s", "k") + r"-[A-Za-z0-9\-_]{20,}", "severity": "HIGH", "category": "secret"},
@@ -113,8 +126,9 @@ _SECRET_PATTERNS = [
         _j("SK", "[0-9a-f]{32}"),      # Twilio
         _j("AC", "[0-9a-f]{32}"),      # Twilio account SID
     ]) + r")[A-Za-z0-9_\-\.]{10,}", "severity": "HIGH", "category": "secret"},
-    # header.payload.signature - three base64url segments.
-    {"id": "secret_jwt", "regex": r"\b" + _j("ey", "J") + r"[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b", "severity": "HIGH", "category": "secret"},
+    # Commit to the first viable header in each base64url run. Starting at
+    # every hyphen in the same run would repeatedly scan the same suffix.
+    {"id": "secret_jwt", "regex": r"(?<![A-Za-z0-9_-])(?=(?P<jwt_run>[A-Za-z0-9_-]*?(?P<jwt>\b" + _j("ey", "J") + r"[A-Za-z0-9_-]{8,})))(?P=jwt_run)\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", "severity": "HIGH", "category": "secret"},
     # scheme://user:password@host - the password is inline in the URL.
     # At each scheme-character run, the lookahead commits to its first valid
     # scheme start. Retrying from every dot made long dotted text quadratic.
@@ -122,6 +136,7 @@ _SECRET_PATTERNS = [
 ]
 
 _ALL_PATTERNS = _INJECTION_PATTERNS + _SECRET_PATTERNS
+_MATCH_START_GROUPS = {"secret_conn_string": "scheme", "secret_jwt": "jwt"}
 
 
 def _compile(patterns: list) -> list:
@@ -173,8 +188,10 @@ def scan_text(content: str) -> list:
     fences = detect_code_fences(content)
     matches = []
     for pat in _COMPILED:
+        if pat.get("redact_only"):
+            continue
         for m in pat["regex"].finditer(content):
-            start = m.start("scheme") if pat["id"] == "secret_conn_string" else m.start()
+            start = m.start(_MATCH_START_GROUPS.get(pat["id"], 0))
             s, e = max(0, start - 20), min(len(content), m.end() + 20)
             matches.append({
                 "id": pat["id"],
@@ -220,7 +237,7 @@ def redact_secrets(content: str) -> tuple:
         if pat["category"] != "secret":
             continue
         for m in pat["regex"].finditer(content):
-            start = m.start("scheme") if pat["id"] == "secret_conn_string" else m.start()
+            start = m.start(_MATCH_START_GROUPS.get(pat["id"], 0))
             spans.append((start, m.end(), pat["id"]))
 
     if not spans:
@@ -248,13 +265,15 @@ def redact_secrets(content: str) -> tuple:
 
 def extract_text(tool_name: str, result) -> tuple:
     """Pull scannable text + a source label out of a tool result."""
+    if isinstance(result, str):
+        return result[:MAX_CONTENT_SIZE], ""
     if isinstance(result, list):
         result = {"data": result}
     if not isinstance(result, dict) or result.get("error"):
         return "", ""
     if tool_name == "WebFetch":
         url = result.get("url", "")
-        content = result.get("content", "")
+        content = result.get("result", result.get("content", ""))
         if isinstance(content, list):
             parts = []
             for b in content:

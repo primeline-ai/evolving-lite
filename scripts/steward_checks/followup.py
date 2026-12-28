@@ -47,12 +47,14 @@ from steward_checks.common import (  # noqa: E402
     Severity,
     StewardFinding,
     add_argparse_output_flags,
-    clean_for_disk,
     load_steward_config,
     render_output,
     utc_now_iso,
     write_failure_ledger,
 )
+
+sys.path.insert(0, str(_HERE.parents[1] / "hooks" / "scripts" / "lib"))
+from common import clean_for_disk  # noqa: E402
 
 MODULE_NAME = "followup"
 HARD_TIMEOUT_S = 30

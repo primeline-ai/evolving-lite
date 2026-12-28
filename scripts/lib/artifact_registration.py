@@ -43,6 +43,7 @@ import hashlib
 import json
 import re
 import os
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -297,7 +298,14 @@ def extract_title(path: str) -> Optional[str]:
                 if not line:
                     break
                 if line.startswith("# "):
-                    return line[2:].strip()
+                    hook_lib = str(Path(__file__).resolve().parents[2] / "hooks" / "scripts" / "lib")
+                    if hook_lib not in sys.path:
+                        sys.path.insert(0, hook_lib)
+                    try:
+                        from common import clean_for_disk
+                    except Exception:
+                        return None
+                    return clean_for_disk(line[2:].strip())
     except OSError:
         return None
     return None

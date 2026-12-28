@@ -6,9 +6,19 @@ Before 1.1.2, some hooks wrote text to disk without redacting it first: the
 command log (for example `npm install -g` with a token in the command), the log
 of blocked commands, sentences saved before a chat is compacted, the excerpt of
 the last answer in the stop-gate log and the address in the page-scan log. The
-files stay on your own computer. All of these now redact known credential
-formats before the text is shortened and written. If redaction is not
-available, the text is left out.
+files stay on your own computer. The first heading of a new handoff or plan and
+the text of a reminder were also copied into other files as they were. All of
+these now redact known credential formats before the text is shortened and
+written. If redaction is not available, the text is left out.
+
+More formats are recognised: `token=` and `secret=`, keys inside JSON,
+`curl --user name:password` and private keys longer than 4,000 characters.
+
+The scan of fetched web pages never saw the page text of Claude Code's own
+WebFetch tool, because it read a field that this tool does not send. It now
+reads the right one, so warnings about hidden instructions can appear for the
+first time.
+
 Older entries are not changed. If you typed keys into commands, look through
 `_memory/analytics/evolution-log.jsonl`, `_memory/security/`,
 `_memory/experiences/` and `_ledgers/`.
