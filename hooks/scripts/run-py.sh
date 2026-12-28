@@ -52,7 +52,8 @@ if [[ -n "${CLAUDE_PLUGIN_DATA:-}" ]]; then
   [[ "$launcher" == /* || "$launcher" == [a-zA-Z]:/* ]] || launcher="$PWD/$launcher"
   plugin_root="${launcher%/*/*/*}"
   if [[ "${plugin_root%/*/*/*}" == */cache &&
-        ( ! -f "$plugin_root/.data-home" || ! -f "$plugin_root/_memory/.shipped-files.json" ) ]]; then
+        ( ! -f "$plugin_root/.data-home" || ! -f "$plugin_root/_memory/.shipped-files.json" ||
+          ! "$plugin_root/_memory" -ef "$CLAUDE_PLUGIN_DATA/_memory" ) ]]; then
     link_data "$plugin_root"
   fi
 fi

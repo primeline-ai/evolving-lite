@@ -13,7 +13,8 @@ if [[ ! -f "${PLUGIN_ROOT}/.claude-plugin/plugin.json" ]]; then
 fi
 
 if [[ -n "${CLAUDE_PLUGIN_DATA:-}" && "${PLUGIN_ROOT%/*/*/*}" == */cache &&
-      ( ! -f "$PLUGIN_ROOT/.data-home" || ! -f "$PLUGIN_ROOT/_memory/.shipped-files.json" ) ]]; then
+      ( ! -f "$PLUGIN_ROOT/.data-home" || ! -f "$PLUGIN_ROOT/_memory/.shipped-files.json" ||
+        ! "$PLUGIN_ROOT/_memory" -ef "$CLAUDE_PLUGIN_DATA/_memory" ) ]]; then
   bash "$SCRIPT_DIR/run-py.sh" --link-data "$PLUGIN_ROOT" </dev/null >/dev/null || true
 fi
 

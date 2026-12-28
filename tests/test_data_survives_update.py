@@ -316,3 +316,20 @@ def test_a_linked_install_does_not_start_the_helper_again(world):
     (root / ".data-home").unlink()
     world.correct(root)
     assert called.exists(), "without the marker the helper has to run"
+
+
+def test_a_link_that_a_copy_turned_into_a_folder_is_repaired(world):
+    """Some copy tools follow links. The copy then has a real _memory again."""
+    root = world.version("1.1.0")
+    (root / "_memory" / ".session-count").write_text("5", encoding="utf-8")
+    world.correct(root)
+    copied = root.parent / "copied"
+    shutil.copytree(root / "_memory", copied)
+    if os.name == "nt":
+        os.rmdir(root / "_memory")
+    else:
+        (root / "_memory").unlink()
+    copied.rename(root / "_memory")
+    world.correct(root, "You keep forgetting to run the linter")
+    assert _same_place(root / "_memory", world.data / "_memory")
+    assert len(_stored(root)) == 2
