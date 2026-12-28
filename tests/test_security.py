@@ -256,6 +256,13 @@ _MUST_REDACT = [
     ("token variable", "export NPM_TOKEN=" + _j("11aa22bb33cc", "44dd55ee66ff")),
     ("secret variable", "SECRET=" + _j("qwertz123456", "uiopasdf7890")),
     ("curl --user", "curl --user admin:" + _j("LongOption", "Pass123") + " https://api.x"),
+    ("token option with a space", "npm install -g demo --token " + _j("7a6b5c4d3e2f", "1908273645")),
+    ("password option with a space", "tool --db-password " + _j("SpacePass", "word-4411") + " --verbose"),
+    ("camel case name", "githubToken=" + _j("c4m3lc4s3t0k", "3n998877")),
+    ("camel case in json", '{"apiToken": "' + _j("j50nc4m3l", "t0k3n5566") + '"}'),
+    ("curl -u without a space", "curl -uadmin:" + _j("NoSpace", "Pass88") + " https://api.x"),
+    ("curl -u in quotes", "curl -u 'admin:" + _j("Quoted long ", "pass word") + "' https://api.x"),
+    ("curl --proxy-user", "curl --proxy-user admin:" + _j("Proxy", "Pass5521") + " https://api.x"),
     ("large private key", "-----BEGIN " + _j("PRIVA", "TE") + " " + _j("K", "EY") + "-----\n" + _j("BIGKEY", "BODY") * 700 + "\n-----END " + _j("PRIVA", "TE") + " " + _j("K", "EY") + "-----"),
     ("large key without its end", "-----BEGIN " + _j("PRIVA", "TE") + " " + _j("K", "EY") + "-----\n" + _j("CUTKEY", "BODY") * 700),
 ]
@@ -278,6 +285,8 @@ _MUST_NOT_REDACT = [
     ("json schema", '{"password": {"type": "string"}, "required": ["password"]}'),
     ("quoted word in prose", 'The field "password" is empty, please check the form'),
     ("token count", "The run used max_tokens=4096 and total_tokens: 123456789012345"),
+    ("token option in prose", "Pass --token to the command or set it in the environment"),
+    ("numbered option", "tool --max-token 4096 --verbose"),
     ("tokenizer", "tokenizer = AutoTokenizer.from_pretrained(name)"),
     ("the word token in prose", "The token refresh path is broken: please look at authentication"),
     ("the word secret in prose", "Keep it secret and do not tell the other subagents"),
@@ -323,6 +332,13 @@ _SECRET_VALUES = [
     _j("11aa22bb33cc", "44dd55ee66ff"),
     _j("qwertz123456", "uiopasdf7890"),
     _j("LongOption", "Pass123"),
+    _j("7a6b5c4d3e2f", "1908273645"),
+    _j("SpacePass", "word-4411"),
+    _j("c4m3lc4s3t0k", "3n998877"),
+    _j("j50nc4m3l", "t0k3n5566"),
+    _j("NoSpace", "Pass88"),
+    _j("Quoted long ", "pass word"),
+    _j("Proxy", "Pass5521"),
     _j("BIGKEY", "BODY"),
     _j("CUTKEY", "BODY"),
 ]
@@ -346,6 +362,7 @@ def test_the_survivor_check_can_actually_fail():
 
 
 @pytest.mark.parametrize("piece", [
+    "-----BEGIN " + _j("PRIVA", "TE") + " " + _j("K", "EY") + "-----", "PuTTY-User-Key-File-2: x ", "--token ", 'token="a ',
     "a.", "a-", "abc://", "abc://u:pppp ", "-" + _j("ey", "J"), "-" + _j("ey", "J") + "aaaaaaaa",
     _j("ey", "J") + "aaaaaaaaa.", "password ", '"password" ', " -u a", "-" + _j("s", "k") + "-aaa",
 ])
@@ -356,6 +373,23 @@ def test_redaction_time_grows_with_the_length_and_not_faster(piece):
     start = time.time()
     cs.redact_secrets(piece * (400_000 // len(piece)))
     assert time.time() - start < 5.0
+
+
+def test_text_after_a_mentioned_key_header_is_kept():
+    """A header in a sentence is no key. Only key material behind it goes."""
+    header = "-----BEGIN " + _j("PRIVA", "TE") + " " + _j("K", "EY") + "-----"
+    tail = "The root cause was a missing newline in the file." + " More text follows here." * 400
+    out, _ = cs.redact_secrets(f"A PEM file starts with {header} and then has the data. {tail}")
+    assert tail in out
+    cut_off = f"{header}\n" + (_j("CUTKEY", "BODY") * 6 + "\n") * 40 + "\nThis sentence stays readable."
+    out, _ = cs.redact_secrets(cut_off)
+    assert "CUTKEY" not in out and "This sentence stays readable." in out
+
+
+@pytest.mark.parametrize("opening, closing", [("[INST]", "[/INST]"), ("<<SYS>>", "<</SYS>>")])
+def test_page_scan_finds_a_long_hidden_block(opening, closing):
+    page = f"Normal page. {opening} {'padding ' * 2000} {closing} end"
+    assert cs.scan_text(page)
 
 
 def test_page_scan_does_not_warn_about_the_wider_redaction_forms():

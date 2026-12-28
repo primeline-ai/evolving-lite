@@ -11,8 +11,9 @@ the text of a reminder were also copied into other files as they were. All of
 these now redact known credential formats before the text is shortened and
 written. If redaction is not available, the text is left out.
 
-More formats are recognised: `token=` and `secret=`, keys inside JSON,
-`curl --user name:password` and private keys longer than 4,000 characters.
+More formats are recognised: `token=` and `secret=`, options such as
+`--token VALUE`, keys inside JSON, `curl --user name:password` and private keys
+longer than 4,000 characters.
 
 The scan of fetched web pages never saw the page text of Claude Code's own
 WebFetch tool, because it read a field that this tool does not send. It now
@@ -21,7 +22,7 @@ first time.
 
 Older entries are not changed. If you typed keys into commands, look through
 `_memory/analytics/evolution-log.jsonl`, `_memory/security/`,
-`_memory/experiences/` and `_ledgers/`.
+`_memory/experiences/`, `_ledgers/`, `_inbox/` and `_graph/`.
 
 ## v1.1.1 (2026-12-28)
 
