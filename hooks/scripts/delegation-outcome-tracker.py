@@ -41,6 +41,8 @@ from pathlib import Path
 from typing import Dict, Optional
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
+sys.path.insert(0, str(SCRIPT_DIR / "lib"))
+from common import clean_for_disk
 
 
 def _plugin_root() -> Path:
@@ -100,6 +102,9 @@ def _write_marker(session_id: str, marker: Dict) -> None:
     path = _pending_marker_path(session_id)
     tmp = path.with_suffix(".json.tmp")
     try:
+        description = marker.get("task_description")
+        if isinstance(description, str):
+            marker = {**marker, "task_description": clean_for_disk(description)}
         # Self-heal a planted symlink at the tmp staging path; O_NOFOLLOW
         # refuses symlinks at the write target (predictable-/tmp-path TOCTOU
         # hardening - a planted symlink degrades to a single miss, fail-open).
@@ -232,7 +237,7 @@ def _append_gap_entry(session_id: str, marker: Dict, was_delegated: bool) -> boo
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "task_hint": marker.get("task_type", "unknown"),
             "was_delegated": bool(was_delegated),
-            "task_description": (marker.get("task_description") or "")[:100],
+            "task_description": clean_for_disk(marker.get("task_description") or "", 100),
             "session": session_id,
             "score": marker.get("score"),
             "threshold": marker.get("effective_threshold"),
@@ -372,7 +377,7 @@ def handle_pre_tool_use(input_data: Dict, session_id: str) -> None:
     if isinstance(tool_input, dict):
         sub = tool_input.get("subagent_type")
         if sub:
-            marker["resolved_subagent"] = str(sub)[:60]
+            marker["resolved_subagent"] = clean_for_disk(str(sub), 60)
     _write_marker(session_id, marker)
 
 
@@ -417,7 +422,7 @@ def handle_stop(session_id: str) -> None:
     try:
         _write_fitness_from_gap(session_id, marker, was_delegated)
     except Exception as exc:
-        fitness_error = f"{type(exc).__name__}: {str(exc)[:200]}"
+        fitness_error = f"{type(exc).__name__}: {clean_for_disk(str(exc), 200)}"
         try:
             sys.stderr.write(
                 "delegation-outcome-tracker: fitness bridge write failed\n"

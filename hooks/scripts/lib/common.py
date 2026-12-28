@@ -18,6 +18,7 @@ import time
 import tempfile
 from pathlib import Path
 from datetime import datetime
+from functools import cache
 
 
 # ============================================================
@@ -287,6 +288,11 @@ def create_experience(
     if tags is None:
         tags = []
 
+    summary = clean_for_disk(summary)
+    problem = clean_for_disk(problem)
+    solution = clean_for_disk(solution)
+    root_cause = clean_for_disk(root_cause)
+
     exp_id, exp_file = _claim_experience_id()
     if exp_id is None:
         return None
@@ -352,7 +358,7 @@ def log_evolution_event(event_type: str, summary: str, source: str = "system") -
     entry = {
         "ts": datetime.now().isoformat(),
         "type": event_type,
-        "summary": summary,
+        "summary": clean_for_disk(summary),
         "source": source,
         "session": get_session_count()
     }
@@ -393,6 +399,7 @@ def ensure_memory_initialized() -> bool:
 # HOOK STDIN PARSING
 # ============================================================
 
+@cache
 def load_redactor():
     """Import redact_secrets() from content-scanner.py (hyphen, so importlib).
 
@@ -419,6 +426,18 @@ def load_redactor():
         return mod.redact_secrets
     except Exception:
         return None
+
+
+def clean_for_disk(text: str, limit: int | None = None) -> str:
+    """Redact credentials before shortening text for storage."""
+    try:
+        redactor = load_redactor()
+        if redactor is not None:
+            cleaned, _ = redactor(text)
+            return cleaned if limit is None else cleaned[:limit]
+    except Exception:
+        pass
+    return "[text withheld: redaction unavailable]"
 
 
 def read_hook_input() -> dict:

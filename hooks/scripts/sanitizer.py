@@ -25,9 +25,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "lib"))
 try:
-    from common import PLUGIN_ROOT  # noqa: E402
+    from common import PLUGIN_ROOT, clean_for_disk  # noqa: E402
 except Exception:  # pragma: no cover - fallback if run fully standalone
     PLUGIN_ROOT = Path(__file__).resolve().parents[2]
+
+    def clean_for_disk(_text: str) -> str:
+        return "[text withheld: redaction unavailable]"
 
 
 @dataclass
@@ -211,7 +214,7 @@ def log_detection(result: SanitizationResult, file_path: str = "") -> None:
         "confidence": round(result.confidence, 3),
         "match_count": len(result.matches),
         "patterns": [m["pattern_name"] for m in result.matches],
-        "file_path": str(file_path),
+        "file_path": clean_for_disk(str(file_path)),
         "content_length": result.original_length,
     }
     try:
@@ -224,12 +227,12 @@ def log_detection(result: SanitizationResult, file_path: str = "") -> None:
 
 def _rotate_log_if_needed(log_path: Path) -> None:
     try:
-        with open(log_path, "r", encoding="utf-8") as f:
+        with open(log_path, "r", encoding="utf-8", newline="") as f:
             lines = f.readlines()
         if len(lines) > MAX_LOG_LINES:
             fd, tmp_path = tempfile.mkstemp(dir=log_path.parent, suffix=".tmp")
             try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
                     f.writelines(lines[-KEEP_LOG_LINES:])
                 os.replace(tmp_path, log_path)
             except Exception:

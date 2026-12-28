@@ -53,6 +53,9 @@ from steward_checks.common import (  # noqa: E402
     write_failure_ledger,
 )
 
+sys.path.insert(0, str(_HERE.parents[1] / "hooks" / "scripts" / "lib"))
+from common import clean_for_disk  # noqa: E402
+
 MODULE_NAME = "followup"
 HARD_TIMEOUT_S = 30
 
@@ -101,7 +104,7 @@ def severity_from_days(days_overdue: int, upcoming_window_days: int) -> Optional
 
 def _format_title(text: str, days_overdue: int, marker_keywords: list[str]) -> str:
     """Strip markdown markers + the follow-up prefix for a clean title."""
-    cleaned = text.strip()
+    cleaned = clean_for_disk(text).strip()
     cleaned = re.sub(r"^[\-\*\+\|]+\s*", "", cleaned)
     cleaned = re.sub(r"^\[[xX ]\]\s*", "", cleaned)
     cleaned = re.sub(r"^#\d+\s+", "", cleaned)

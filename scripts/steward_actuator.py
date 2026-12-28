@@ -131,6 +131,8 @@ def classify_action(finding: dict[str, Any]) -> str:
     severity = finding.get("severity", "")
     detail = finding.get("detail", "")
     title = finding.get("title", "").lower()
+    # Follow-up titles can truncate a redaction marker with an ellipsis.
+    title = re.sub(r"\[redacted:[a-z0-9_]*(?:\]|\.\.\.\Z)", " ", title)
     source = finding.get("source", "")
 
     # INTERACTIVE override: production/security content.

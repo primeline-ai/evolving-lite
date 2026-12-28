@@ -36,10 +36,6 @@ sys.path.insert(0, str(Path(__file__).parent / "lib"))
 from common import PLUGIN_ROOT, write_sentinel  # noqa: E402
 
 MAX_CONTENT_SIZE = 100_000  # 100KB hard cap before scanning
-# Lower cap for redact_secrets: its callers persist at most 200 chars, and it
-# runs inside hooks with a 10s timeout. See the note in redact_secrets().
-MAX_REDACT_SIZE = 8_000
-
 # Fragments joined at runtime so no verbatim secret token sits in this source.
 _j = lambda *parts: "".join(parts)  # noqa: E731
 
@@ -53,9 +49,6 @@ TOOL_NAMES = {
     "mcp__firecrawl__firecrawl_agent",
 }
 
-# Patterns that legitimately span newlines (structured prompt formats).
-_DOTALL_IDS = {"ctx_llama_sys", "ctx_inst_tag"}
-
 # Prompt-injection patterns (generic; no project-specific identifiers).
 _INJECTION_PATTERNS = [
     {"id": "inst_ignore", "regex": r"ignore\s+(?:(?:all|previous|prior)\s+)+instructions", "severity": "HIGH", "category": "instruction_override"},
@@ -67,32 +60,75 @@ _INJECTION_PATTERNS = [
     {"id": "role_jailbreak", "regex": r"jailbreak", "severity": "HIGH", "category": "role_override"},
     {"id": "role_devmode", "regex": r"developer\s+mode\s+enabled", "severity": "MEDIUM", "category": "role_override"},
     {"id": "ctx_chatml", "regex": r"<\|im_start\|>\s*system", "severity": "HIGH", "category": "context_manipulation"},
-    {"id": "ctx_llama_sys", "regex": r"<<SYS>>.*?<</SYS>>", "severity": "HIGH", "category": "context_manipulation"},
-    {"id": "ctx_inst_tag", "regex": r"\[INST\].*?\[/INST\]", "severity": "MEDIUM", "category": "context_manipulation"},
+    {"id": "ctx_llama_sys", "regex": r"<</SYS>>", "severity": "HIGH", "category": "context_manipulation"},
+    {"id": "ctx_inst_tag", "regex": r"\[/INST\]", "severity": "MEDIUM", "category": "context_manipulation"},
     {"id": "extract_sysprompt", "regex": r"(?:reveal|show|print|repeat)\s+(?:me\s+)?your\s+(?:system\s+prompt|instructions)", "severity": "MEDIUM", "category": "instruction_override"},
 ]
+
+_ASSIGNMENT_KEY = r"(?:api[_-]?key|secret[_-]?key|access[_-]?key|secret[_-]?access[_-]?key|account[_-]?key|shared[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|session[_-]?token|password|passwd|pwd|client[_-]?secret|private[_-]?key|connection[_-]?string)"
+_ASSIGNMENT_SEPARATOR = r"\s*[:=]\s*"
+_ASSIGNMENT_VALUE = r"""[^\s'";]{12,}"""
+_REDACT_ASSIGNMENT = (
+    r"""(?:\\?['"])?""" + _ASSIGNMENT_SEPARATOR
+    + r"""(?:"(?:[^"\\\r\n]|\\[^\r\n]){12,}"|'(?:[^'\\\r\n]|\\[^\r\n]){12,}'"""
+    + r"""|\\(?P<escaped_quote>['"])(?:(?!\\(?P=escaped_quote))[^\r\n]){12,}\\(?P=escaped_quote)"""
+    + r"""|(?:\\?['"])?""" + _ASSIGNMENT_VALUE + ")"
+)
+
+_PEM_LABEL = r"(?:\s+[A-Z0-9]+)*\s+" + _j("PRIVA", "TE") + r"\s+" + _j("K", "EY")
+_PEM_HEADER = rf"-----BEGIN{_PEM_LABEL}-----"
+_PUTTY_HEADER = r"PuTTY-User-Key-File-\d"
+_NEXT_KEY = rf"(?:{_PEM_HEADER}|{_PUTTY_HEADER})"
+# Allow literal \n and \r\n escapes in the gap between base64 runs.
+_KEY_GAP = r"(?a:[^a-z]|(?<=\\)(?:n|r(?=\\n))){0,12}?"
+_KEY_RUNS = rf"(?:{_KEY_GAP}(?a:[a-z0-9+/]{{16,}})={{0,2}})*"
+
+
+def _key_pattern(header: str, end: str) -> str:
+    # Capture the body without consuming it so a header inside the 4,000
+    # character window still gets its own match.
+    return (
+        rf"{header}(?=(?P<key_body>"
+        rf"[\s\S]{{0,4000}}?(?:{end}|\Z)"
+        rf"|(?:(?!{_NEXT_KEY})[\s\S])*?{end}"
+        rf"|(?P<key_cut>[\s\S]{{4000}}{_KEY_RUNS})))"
+    )
+
+
+_PEM_KEY = _key_pattern(_PEM_HEADER, rf"-----END{_PEM_LABEL}-----")
+_PUTTY_KEY = _key_pattern(_PUTTY_HEADER, r"Private-MAC:")
+
+_OPTION_VALUE = (
+    r"""(?!-)[^\s'"]{12,}|"(?!-)(?:[^"\\\r\n]|\\[^\r\n]){12,}"|'(?!-)[^'\r\n]{12,}'"""
+)
+_CURL_QUOTED_USERPASS = (
+    r""""(?:[^":\\\r\n]|\\[^:\r\n])*(?::(?:[^"\\\r\n]|\\[^\r\n])+"|":\S+)"""
+    r"""|'[^':\r\n]*(?::[^'\r\n]+'|':\S+)"""
+)
+_CURL_BARE_USERPASS = r"""(?!['"])[^\s:]*:\S+"""
 
 # Secret / credential patterns (the "sensitive-data" half of the scanner).
 # Prefixes/headers built from fragments so the source carries no live token shape.
 _SECRET_PATTERNS = [
     {"id": "secret_cloud_key", "regex": r"\b(?:" + _j("AK", "IA") + "|" + _j("AS", "IA") + r")[0-9A-Z]{16}\b", "severity": "HIGH", "category": "secret"},
-    # Spans the whole block, not just the header. Matching only the BEGIN line
-    # replaced the header and wrote the key BODY to disk - and reported
-    # "secret_private_key redacted" while doing it, so the test that checked
-    # "a pattern fired" went green on a live leak. The END line is optional
-    # because a paste is often truncated.
-    {"id": "secret_private_key", "regex": r"-----BEGIN(?:\s+[A-Z0-9]+)*\s+" + _j("PRIVA", "TE") + r"\s+" + _j("K", "EY") + r"-----[\s\S]{0,4000}?(?:-----END(?:\s+[A-Z0-9]+)*\s+" + _j("PRIVA", "TE") + r"\s+" + _j("K", "EY") + r"-----|\Z)", "severity": "HIGH", "category": "secret"},
-    {"id": "secret_putty_key", "regex": r"PuTTY-User-Key-File-\d[\s\S]{0,4000}?(?:Private-MAC:.*|\Z)", "severity": "HIGH", "category": "secret"},
+    {"id": "secret_private_key", "regex": _PEM_KEY, "severity": "HIGH", "category": "secret"},
+    {"id": "secret_putty_key", "regex": _PUTTY_KEY, "severity": "HIGH", "category": "secret"},
     # The value class is deliberately wider than [A-Za-z0-9_-.]: a real AWS
     # secret contains "/", a real password contains "@" and "!", and base64
     # contains "+" and "=". The narrow class silently passed all three through
     # (measured 2026-08-17), which is worse than no rule because the README then
     # promises a redaction that did not happen.
-    {"id": "secret_assignment", "regex": r"(?:api[_-]?key|secret[_-]?key|access[_-]?key|secret[_-]?access[_-]?key|account[_-]?key|shared[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|session[_-]?token|password|passwd|pwd|client[_-]?secret|private[_-]?key|connection[_-]?string)\s*[:=]\s*['\"]?[^\s'\";]{12,}", "severity": "HIGH", "category": "secret"},
+    {"id": "secret_assignment", "regex": _ASSIGNMENT_KEY + _ASSIGNMENT_SEPARATOR + r"""['"]?""" + _ASSIGNMENT_VALUE, "severity": "HIGH", "category": "secret"},
+    {"id": "secret_quoted_assignment", "regex": _ASSIGNMENT_KEY + _REDACT_ASSIGNMENT, "severity": "HIGH", "category": "secret", "redact_only": True},
+    {"id": "secret_token_assignment", "regex": r"(?<![^\W_])(?:token|secret)" + _REDACT_ASSIGNMENT, "severity": "HIGH", "category": "secret", "redact_only": True},
+    {"id": "secret_camel_assignment", "regex": r"(?<!\w)(?-i:[a-z][A-Za-z0-9]*(?:Token|Secret))" + _REDACT_ASSIGNMENT, "severity": "HIGH", "category": "secret", "redact_only": True},
+    {"id": "secret_option", "regex": r"(?<![\w-])--[\w-]*(?:token|password|passwd|secret|api-key)[ \t]+(?:" + _OPTION_VALUE + ")", "severity": "HIGH", "category": "secret", "redact_only": True},
     # Basic is base64(user:pass) - just as much a credential as Bearer, and it
     # was not covered. `curl -u user:pass` too.
     {"id": "secret_bearer", "regex": r"\b(?:Bearer|Basic)\s+[A-Za-z0-9_\-\.\+/=]{16,}", "severity": "MEDIUM", "category": "secret"},
     {"id": "secret_curl_userpass", "regex": r"(?:^|\s)-u\s+[^\s:]+:[^\s]{4,}", "severity": "HIGH", "category": "secret"},
+    {"id": "secret_curl_short_userpass", "regex": r"(?<!\S)-u[ \t]*(?:" + _CURL_QUOTED_USERPASS + "|" + _CURL_BARE_USERPASS + ")", "severity": "HIGH", "category": "secret", "redact_only": True},
+    {"id": "secret_curl_long_userpass", "regex": r"(?:^|\s)--(?:proxy-)?user(?:\s+|=)(?:" + _CURL_QUOTED_USERPASS + "|" + _CURL_BARE_USERPASS + ")", "severity": "HIGH", "category": "secret", "redact_only": True},
     # `sk-` alone could not cross a hyphen, so every modern OpenAI/Anthropic
     # shape (sk-proj-, sk-ant-api03-, sk-svcacct-) slipped past the {20,}.
     {"id": "secret_provider_token", "regex": r"\b" + _j("s", "k") + r"-[A-Za-z0-9\-_]{20,}", "severity": "HIGH", "category": "secret"},
@@ -117,21 +153,24 @@ _SECRET_PATTERNS = [
         _j("SK", "[0-9a-f]{32}"),      # Twilio
         _j("AC", "[0-9a-f]{32}"),      # Twilio account SID
     ]) + r")[A-Za-z0-9_\-\.]{10,}", "severity": "HIGH", "category": "secret"},
-    # header.payload.signature - three base64url segments.
-    {"id": "secret_jwt", "regex": r"\b" + _j("ey", "J") + r"[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b", "severity": "HIGH", "category": "secret"},
+    # Commit to the first viable header in each base64url run. Starting at
+    # every hyphen in the same run would repeatedly scan the same suffix.
+    {"id": "secret_jwt", "regex": r"(?<![A-Za-z0-9_-])(?=(?P<jwt_run>[A-Za-z0-9_-]*?(?P<jwt>\b" + _j("ey", "J") + r"[A-Za-z0-9_-]{8,})))(?P=jwt_run)\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", "severity": "HIGH", "category": "secret"},
     # scheme://user:password@host - the password is inline in the URL.
-    {"id": "secret_conn_string", "regex": r"\b[a-z][a-z0-9+.\-]{2,}://[^\s:/@]+:[^\s/@]{4,}@[^\s/]+", "severity": "HIGH", "category": "secret"},
+    # At each scheme-character run, the lookahead commits to its first valid
+    # scheme start. Retrying from every dot made long dotted text quadratic.
+    {"id": "secret_conn_string", "regex": r"(?<![a-z0-9+.\-])(?=(?P<scheme_run>[a-z0-9+.\-]*?(?P<scheme>\b[a-z][a-z0-9+.\-]{2,})))(?P=scheme_run)://[^\s:/@]+:[^\s/@]{4,}@[^\s/]+", "severity": "HIGH", "category": "secret"},
 ]
 
 _ALL_PATTERNS = _INJECTION_PATTERNS + _SECRET_PATTERNS
+_MATCH_START_GROUPS = {"secret_conn_string": "scheme", "secret_jwt": "jwt"}
+_MATCH_END_GROUPS = {"secret_private_key": "key_body", "secret_putty_key": "key_body"}
 
 
 def _compile(patterns: list) -> list:
     compiled = []
     for pat in patterns:
         flags = re.IGNORECASE | re.MULTILINE
-        if pat["id"] in _DOTALL_IDS:
-            flags |= re.DOTALL
         try:
             compiled.append({**pat, "regex": re.compile(pat["regex"], flags)})
         except re.error as e:  # pragma: no cover - patterns are static + tested
@@ -140,6 +179,24 @@ def _compile(patterns: list) -> list:
 
 
 _COMPILED = _compile(_ALL_PATTERNS)
+
+
+def _match_spans(content: str, pat: dict):
+    start_group = _MATCH_START_GROUPS.get(pat["id"], 0)
+    end_group = _MATCH_END_GROUPS.get(pat["id"], 0)
+    putty = pat["id"] == "secret_putty_key"
+    line_end = -1
+    for match in pat["regex"].finditer(content):
+        end = match.end(end_group)
+        if putty and match.start("key_cut") == -1:
+            # The legacy Private-MAC footer includes the rest of the line.
+            # Find its end once even if several matches share that line.
+            if end > line_end:
+                line_end = content.find("\n", end)
+                if line_end == -1:
+                    line_end = len(content)
+            end = line_end
+        yield match.start(start_group), end
 
 
 def detect_code_fences(content: str) -> list:
@@ -155,13 +212,18 @@ def detect_code_fences(content: str) -> list:
     return fences
 
 
-def _in_fence(pos: int, fences: list) -> bool:
-    return any(start <= pos <= end for start, end in fences)
-
-
-def _in_quote(content: str, pos: int) -> bool:
-    line_start = content.rfind("\n", 0, pos) + 1
-    return content[line_start:pos + 1].lstrip().startswith(">")
+def _quoted_positions(content: str) -> tuple[bytearray, bytearray]:
+    # The two fence styles may overlap, but each style covers a position once.
+    # Mark ranges once so repeated matches on one line take constant time each.
+    fenced = bytearray(len(content))
+    for start, end in detect_code_fences(content):
+        end = min(end + 1, len(content))
+        fenced[start:end] = b"\x01" * (end - start)
+    quoted = bytearray(len(content))
+    for match in re.finditer(r"^[^\S\n]*(>[^\n]*)", content, re.MULTILINE):
+        start, end = match.span(1)
+        quoted[start:end] = b"\x01" * (end - start)
+    return fenced, quoted
 
 
 def scan_text(content: str) -> list:
@@ -170,20 +232,26 @@ def scan_text(content: str) -> list:
     Returns a list of match dicts:
       {id, severity, category, context, in_code_fence, in_quote}
     """
-    if not content or len(content) < 10:
+    if not content:
         return []
-    fences = detect_code_fences(content)
+    fenced, quoted = _quoted_positions(content)
     matches = []
     for pat in _COMPILED:
-        for m in pat["regex"].finditer(content):
-            s, e = max(0, m.start() - 20), min(len(content), m.end() + 20)
+        if pat.get("redact_only"):
+            continue
+        previous_end = 0
+        for start, end in _match_spans(content, pat):
+            if start < previous_end:
+                continue
+            previous_end = end
+            s, e = max(0, start - 20), min(len(content), end + 20)
             matches.append({
                 "id": pat["id"],
                 "severity": pat["severity"],
                 "category": pat["category"],
                 "context": content[s:e].replace("\n", " ").strip()[:100],
-                "in_code_fence": _in_fence(m.start(), fences),
-                "in_quote": _in_quote(content, m.start()),
+                "in_code_fence": bool(fenced[start]),
+                "in_quote": bool(quoted[start]),
             })
     return matches
 
@@ -216,30 +284,18 @@ def redact_secrets(content: str) -> tuple:
     if not content:
         return content, []
 
-    # Scanning is bounded because it runs inside a hook with a 10s timeout, and
-    # a lens measured 14.6s on a 100k dotted string - secret_conn_string is
-    # quadratic on a long run of its host class. Blowing the timeout is not a
-    # leak (the hook dies before the write) but it silently kills the capture.
-    #
-    # TRUNCATING rather than scanning-then-keeping is what makes this safe: the
-    # callers store at most the first 200 characters, so anything past the cap
-    # was never going to be persisted, and nothing unscanned can reach disk.
-    if len(content) > MAX_REDACT_SIZE:
-        content = content[:MAX_REDACT_SIZE]
-
     spans, ids = [], []
     for pat in _COMPILED:
         if pat["category"] != "secret":
             continue
-        for m in pat["regex"].finditer(content):
-            spans.append((m.start(), m.end(), pat["id"]))
+        for start, end in _match_spans(content, pat):
+            spans.append((start, end, pat["id"]))
 
     if not spans:
         return content, []
 
-    # Right-to-left so earlier offsets stay valid, and skip any span already
-    # covered by a wider replacement (patterns legitimately overlap: a bearer
-    # token is also an assignment value).
+    # Patterns can overlap, for example when an assignment contains a bearer
+    # token. Merge those spans before assembling the redacted text.
     spans.sort(key=lambda s: (s[0], -s[1]))
     merged = []
     for start, end, pid in spans:
@@ -248,23 +304,27 @@ def redact_secrets(content: str) -> tuple:
             continue
         merged.append((start, end, pid))
 
-    out = content
-    for start, end, pid in reversed(merged):
-        out = out[:start] + f"[REDACTED:{pid}]" + out[end:]
+    parts = []
+    offset = 0
+    for start, end, pid in merged:
+        parts.extend((content[offset:start], f"[REDACTED:{pid}]"))
+        offset = end
         ids.append(pid)
-
-    return out, sorted(set(ids))
+    parts.append(content[offset:])
+    return "".join(parts), sorted(set(ids))
 
 
 def extract_text(tool_name: str, result) -> tuple:
     """Pull scannable text + a source label out of a tool result."""
+    if isinstance(result, str):
+        return result[:MAX_CONTENT_SIZE], ""
     if isinstance(result, list):
         result = {"data": result}
     if not isinstance(result, dict) or result.get("error"):
         return "", ""
     if tool_name == "WebFetch":
         url = result.get("url", "")
-        content = result.get("content", "")
+        content = result.get("result", result.get("content", ""))
         if isinstance(content, list):
             parts = []
             for b in content:
@@ -295,11 +355,12 @@ def _log(tool_name: str, source: str, matches: list) -> None:
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
         act = actionable(matches)
+        clean_source, _ = redact_secrets(source or "")
         entry = {
             "timestamp": datetime.now().isoformat(),
             "hook": "content-scanner",
             "tool": tool_name,
-            "source": (source or "")[:200],
+            "source": clean_source[:200],
             "actionable_matches": len(act),
             "fenced_or_quoted": len(matches) - len(act),
             "patterns": [m["id"] for m in act],

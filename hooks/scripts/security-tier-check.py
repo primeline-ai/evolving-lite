@@ -27,7 +27,7 @@ from itertools import product
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "lib"))
-from common import PLUGIN_ROOT, write_sentinel, safe_read_json
+from common import PLUGIN_ROOT, clean_for_disk, write_sentinel, safe_read_json
 
 
 def load_tiers() -> dict:
@@ -57,11 +57,11 @@ def log_injection_attempt(command: str, tier: int, name: str) -> None:
             "tier": tier,
             "name": name,
             "action": "block",
-            "command": command[:200],
+            "command": clean_for_disk(command, 200),
         }
         with open(log_dir / "injection-attempts.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
-    except OSError:
+    except Exception:
         pass  # logging failure must never break the gate
 
 
@@ -523,7 +523,8 @@ def main():
         # Logging must never block the command - hence the defensive guard.
         try:
             from common import log_evolution_event
-            log_evolution_event("security_log", f"Tier {tier} {name}: {command[:100]}", source="security-tier-check")
+            excerpt = clean_for_disk(command, 100)
+            log_evolution_event("security_log", f"Tier {tier} {name}: {excerpt}", source="security-tier-check")
         except Exception:
             pass
         write_sentinel("security-tier-check", "ok")
