@@ -37,4 +37,25 @@ if [ -z "$PY" ]; then
   exit 0  # fail-open: no interpreter -> never block the tool
 fi
 
+# health-sentinel checks eligibility before asking for the migration alone.
+link_data() {
+  "$PY" -X utf8 "$1/hooks/scripts/lib/link_data.py" "$1" </dev/null >/dev/null || true
+}
+
+if [[ "${1:-}" == --link-data ]]; then
+  link_data "$2"
+  exit 0
+fi
+
+if [[ -n "${CLAUDE_PLUGIN_DATA:-}" ]]; then
+  launcher="${0//\\//}"
+  [[ "$launcher" == /* || "$launcher" == [a-zA-Z]:/* ]] || launcher="$PWD/$launcher"
+  plugin_root="${launcher%/*/*/*}"
+  if [[ "${plugin_root%/*/*/*}" == */cache &&
+        ( ! -f "$plugin_root/.data-home" || ! -f "$plugin_root/_memory/.shipped-files.json" ||
+          ! "$plugin_root/_memory" -ef "$CLAUDE_PLUGIN_DATA/_memory" ) ]]; then
+    link_data "$plugin_root"
+  fi
+fi
+
 exec "$PY" -X utf8 "$@"
