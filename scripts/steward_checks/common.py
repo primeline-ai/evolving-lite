@@ -48,9 +48,6 @@ from typing import Any, Optional
 _HERE = Path(__file__).resolve().parent
 import sys as _sys
 
-_sys.path.insert(0, str(_HERE.parent.parent / "hooks" / "scripts" / "lib"))
-from common import clean_for_disk
-
 _LIB_DIR = str(_HERE.parent / "lib")
 if _LIB_DIR not in _sys.path:
     _sys.path.insert(0, _LIB_DIR)
@@ -236,9 +233,9 @@ def write_failure_ledger(module: str, error: BaseException, context: str = "") -
             "session": session_value,
             "module": module,
             "error_type": type(error).__name__,
-            "error_msg": clean_for_disk(str(error), 500),
-            "context": clean_for_disk(context, 200),
-            "traceback": clean_for_disk(traceback.format_exc(limit=3))[-1000:],
+            "error_msg": str(error)[:500],
+            "context": context[:200],
+            "traceback": traceback.format_exc(limit=3)[-1000:],
         }
         with open(STEWARD_FAILURES_LEDGER, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")

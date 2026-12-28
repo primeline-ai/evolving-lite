@@ -117,10 +117,41 @@ def test_scanned_page_address_holds_no_key(root):
     run(root, "content-scanner.py", {
         "tool_name": "WebFetch",
         "tool_input": {"url": f"https://example.invalid/?access_token={FAKE_KEY}"},
-        "tool_response": {"content": page, "url": f"https://example.invalid/?access_token={FAKE_KEY}"},
+        "tool_response": {"bytes": len(page), "code": 200, "codeText": "OK", "result": page, "durationMs": 9,
+                          "url": f"https://example.invalid/?access_token={FAKE_KEY}"},
     })
     assert (root / "_memory" / "security" / "audit.log").exists()
     assert leaks(root) == []
+
+
+def test_heading_of_a_new_handoff_is_copied_without_the_key(root):
+    """The hook copies the first heading of a new file into two other files."""
+    doc = root / "_handoffs" / "zz-new-doc.md"
+    doc.parent.mkdir(exist_ok=True)
+    doc.write_text(f"# Deploy fix with {FAKE_KEY} for the staging host\n\ntext\n", encoding="utf-8")
+    run(root, "artifact-registration-enforcer.py",
+        {"tool_name": "Write", "tool_input": {"file_path": str(doc)}, "tool_response": {"success": True}})
+    copies = [n for n, text in written(root).items() if "for the staging host" in text and "zz-new-doc" not in n]
+    assert copies, "the heading must still be copied"
+    assert [n for n in leaks(root) if "zz-new-doc" not in n] == []
+
+
+def test_reminder_from_a_handoff_is_copied_without_the_key_and_not_lost(root):
+    handoffs = root / "_handoffs"
+    handoffs.mkdir(exist_ok=True)
+    lines = [f"- Follow-up 2026-06-01: rotate {FAKE_KEY} on the host", "- Follow-up 2026-06-02: look at the deploy"]
+    for number, line in enumerate(lines):
+        (handoffs / f"zz-{number}.md").write_text(line + "\n", encoding="utf-8")
+    run(root, "steward-checker.py", {"source": "startup"})
+    assert [n for n in leaks(root) if "zz-" not in n] == []
+    sys.path.insert(0, str(REPO / "scripts"))
+    from steward_actuator import classify_action
+    from steward_checks import followup
+    import datetime
+    findings = followup.run_check(root, today=datetime.date(2026, 6, 12)).findings
+    assert len(findings) == 2 and "K7vQ" not in "".join(f.title for f in findings)
+    kinds = {classify_action(f.to_dict()) for f in findings}
+    assert len(kinds) == 1, "a removed key must not change what happens with the reminder"
 
 
 def test_ordinary_text_is_stored_unchanged(root):
