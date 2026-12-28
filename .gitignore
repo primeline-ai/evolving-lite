@@ -11,7 +11,8 @@ _memory/.session-count
 _memory/.a3-test
 _memory/.doctor-bootstrapped
 _memory/index.json
-/_memory.before-link
+/_memory.before-link*
+/.data-home
 # Runtime security ledgers only (the allowlist.json config IS shipped)
 _memory/security/*.log
 _memory/security/*.jsonl

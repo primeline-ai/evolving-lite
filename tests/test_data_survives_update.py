@@ -196,8 +196,6 @@ def test_parallel_first_start_loses_nothing(world):
         assert process.wait(timeout=60) == 0
     assert _same_place(new / "_memory", world.data / "_memory")
     assert len(_stored(new)) == 9
-    leftovers = [p.name for p in new.iterdir() if p.name.startswith("_memory") and p.name != "_memory"]
-    assert leftovers == []
 
 
 def test_unusable_data_folder_does_not_stop_the_hooks(world):
@@ -228,6 +226,93 @@ def test_a_killed_run_is_repaired(world, recreated):
     world.start(new, "x")
 
     assert _same_place(new / "_memory", world.data / "_memory")
-    assert not (new / "_memory.before-link").exists()
     assert len(_stored(new)) == (3 if recreated else 2)
     assert (new / "_memory" / ".session-count").read_text(encoding="utf-8").strip() == "6"
+
+
+def test_the_moved_folder_is_never_deleted(world):
+    """Nothing the user had is removed, so a bug in the move can not lose it."""
+    root = world.version("1.1.0")
+    early = root / "_memory" / "projects" / "early.json"
+    early.write_text("{}", encoding="utf-8")
+    world.start(root, "x")
+    assert (root / "_memory.before-link" / "projects" / "early.json").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a junction always holds a full path")
+def test_a_moved_config_folder_keeps_working(world, tmp_path):
+    root = world.version("1.1.0")
+    (root / "_memory" / ".session-count").write_text("5", encoding="utf-8")
+    world.correct(root)
+    moved = tmp_path / "elsewhere"
+    (tmp_path / "plugins").rename(moved)
+    assert len(_stored(moved / "cache" / "market" / "evolving-lite" / "1.1.0")) == 1
+
+
+def test_a_link_to_the_wrong_place_is_made_again(world):
+    root = world.version("1.1.0")
+    (root / "_memory" / ".session-count").write_text("5", encoding="utf-8")
+    world.correct(root)
+    moved = world.data.with_name("evolving-lite-renamed")
+    world.data.rename(moved)
+    world.data = moved
+    world.correct(root, "You keep forgetting to run the linter")
+    assert _same_place(root / "_memory", moved / "_memory")
+    assert len(_stored(root)) == 2
+
+
+def test_an_emptied_data_folder_gets_the_shipped_files_again(world):
+    root = world.version("1.1.0")
+    world.start(root, "x")
+    shutil.rmtree(world.data)
+    world.start(root, "y")
+    assert len(list((root / "_memory" / "experiences" / "_prewarmed").glob("exp-pw-*.json"))) == 20
+    assert (root / "_memory" / "security" / "allowlist.json").exists()
+
+
+def test_a_corrected_shipped_file_arrives_when_the_user_did_not_change_it(world):
+    old = world.version("1.1.0")
+    world.start(old, "x")
+    new = world.version("1.1.1")
+    seed = new / "_memory" / "experiences" / "_prewarmed" / "exp-pw-001.json"
+    seed.write_text('{"id": "corrected"}', encoding="utf-8")
+    world.start(new, "y")
+    assert seed.read_text(encoding="utf-8") == '{"id": "corrected"}'
+
+
+@pytest.mark.skipif(os.name == "nt", reason="making a link needs admin rights there")
+def test_a_link_inside_the_memory_does_not_stop_the_move(world, tmp_path):
+    root = world.version("1.1.0")
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes" / "a.md").write_text("mine", encoding="utf-8")
+    (root / "_memory" / "projects" / "notes").symlink_to(tmp_path / "notes", target_is_directory=True)
+    world.start(root, "x")
+    assert _same_place(root / "_memory", world.data / "_memory")
+    assert (root / "_memory" / "projects" / "notes" / "a.md").read_text(encoding="utf-8") == "mine"
+
+
+def test_the_first_start_check_runs_again_for_a_new_version(world):
+    old = world.version("1.1.0")
+    world.start(old, "x")
+    marker = old / "_memory" / ".doctor-bootstrapped"
+    marker.write_text("done", encoding="utf-8")
+    world.start(old, "x2")
+    assert marker.exists(), "not for the same version"
+    new = world.version("1.1.1")
+    world.start(new, "y")
+    assert not (new / "_memory" / ".doctor-bootstrapped").exists()
+
+
+def test_a_linked_install_does_not_start_the_helper_again(world):
+    """Hooks run on every tool call, so the normal case may cost file checks only."""
+    root = world.version("1.1.0")
+    world.start(root, "x")
+    called = root / "helper-was-called"
+    helper = root / "hooks" / "scripts" / "lib" / "link_data.py"
+    helper.write_text(f"open({str(called)!r}, 'w').close()\n", encoding="utf-8")
+    world.start(root, "y")
+    world.correct(root)
+    assert not called.exists()
+    (root / ".data-home").unlink()
+    world.correct(root)
+    assert called.exists(), "without the marker the helper has to run"
