@@ -86,14 +86,18 @@ _NEXT_KEY_LINE = rf"(?:[ \t]*{_KEY_BREAK})+[ \t]*"
 
 def _key_body(end: str, fields: str) -> str:
     # Try the footer without scanning past the next key header. For a truncated
-    # paste, consume only consecutive key lines, plus a possible short last line.
+    # paste, consume consecutive key lines and trailing base64 runs.
     full = rf"(?:(?!{_NEXT_KEY})[\s\S])*?{end}"
     base64 = r"[A-Za-z0-9+/]"
     field = rf"(?:{fields}):{_KEY_LINE_TEXT}"
     line = rf"(?:{field}|{base64}{{4,}}={{0,2}}[ \t]*{_KEY_LINE_END})"
     short_line = rf"{base64}{{1,3}}={{0,2}}[ \t]*{_KEY_LINE_END}"
-    truncated = rf"(?:{_NEXT_KEY_LINE}{line})+(?:{_NEXT_KEY_LINE}{short_line})?"
-    return rf"(?:{full}|{truncated})?"
+    lines = rf"(?:(?:{_NEXT_KEY_LINE}{line})+(?:{_NEXT_KEY_LINE}{short_line})?)?"
+    # Count the letters in literal newline escapes as separator characters.
+    escaped_break_letter = r"(?<=\\)(?:n|r(?=\\n))"
+    separator = rf"(?:(?!{_NEXT_KEY})(?:[\W_]|{escaped_break_letter})){{0,12}}?"
+    runs = rf"(?:{separator}{base64}{{16,}}={{0,2}})*"
+    return rf"(?:{full}|{lines}{runs})"
 
 
 _PEM_KEY = rf"-----BEGIN[ \t]+(?P<pem_label>{_PEM_LABEL})-----" + _key_body(
