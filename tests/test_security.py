@@ -262,6 +262,10 @@ _MUST_REDACT = [
     ("camel case in json", '{"apiToken": "' + _j("j50nc4m3l", "t0k3n5566") + '"}'),
     ("curl -u without a space", "curl -uadmin:" + _j("NoSpace", "Pass88") + " https://api.x"),
     ("curl -u in quotes", "curl -u 'admin:" + _j("Quoted long ", "pass word") + "' https://api.x"),
+    ("curl -u, name in quotes", 'curl -u "admin":' + _j("NameQuoted", "Pass12") + " https://api.x"),
+    ("curl -u, variable name", 'curl -u "$USER":' + _j("VarQuoted", "Pass12") + " https://api.x"),
+    ("curl -u, no name", 'curl -u ":' + _j("NoName", "Pass1234") + '" https://api.x'),
+    ("password option with spaces", 'tool --password "' + _j("correct horse ", "battery staple") + '" --verbose'),
     ("curl --proxy-user", "curl --proxy-user admin:" + _j("Proxy", "Pass5521") + " https://api.x"),
     ("large private key", "-----BEGIN " + _j("PRIVA", "TE") + " " + _j("K", "EY") + "-----\n" + _j("BIGKEY", "BODY") * 700 + "\n-----END " + _j("PRIVA", "TE") + " " + _j("K", "EY") + "-----"),
     ("large key without its end", "-----BEGIN " + _j("PRIVA", "TE") + " " + _j("K", "EY") + "-----\n" + _j("CUTKEY", "BODY") * 700),
@@ -339,6 +343,10 @@ _SECRET_VALUES = [
     _j("NoSpace", "Pass88"),
     _j("Quoted long ", "pass word"),
     _j("Proxy", "Pass5521"),
+    _j("NameQuoted", "Pass12"),
+    _j("VarQuoted", "Pass12"),
+    _j("NoName", "Pass1234"),
+    _j("correct horse ", "battery staple"),
     _j("BIGKEY", "BODY"),
     _j("CUTKEY", "BODY"),
 ]
@@ -375,26 +383,25 @@ def test_redaction_time_grows_with_the_length_and_not_faster(piece):
     assert time.time() - start < 5.0
 
 
-def test_text_after_a_mentioned_key_header_is_kept():
-    """A header in a sentence is no key. Only key material behind it goes."""
+def test_a_mentioned_key_header_does_not_swallow_the_whole_text():
+    """Without an END line 4,000 characters go, not everything that follows."""
     header = "-----BEGIN " + _j("PRIVA", "TE") + " " + _j("K", "EY") + "-----"
-    tail = "The root cause was a missing newline in the file." + " More text follows here." * 400
-    out, _ = cs.redact_secrets(f"A PEM file starts with {header} and then has the data. {tail}")
-    assert tail in out
-    cut_off = f"{header}\n" + (_j("CUTKEY", "BODY") * 6 + "\n") * 40 + "\nThis sentence stays readable."
-    out, _ = cs.redact_secrets(cut_off)
-    assert "CUTKEY" not in out and "This sentence stays readable." in out
+    tail = "The root cause was a missing newline in the file."
+    out, _ = cs.redact_secrets(f"A PEM file starts with {header} and then." + " More text follows here." * 200 + tail)
+    assert out.startswith("A PEM file starts with [REDACTED") and out.endswith(tail)
 
 
 @pytest.mark.parametrize("template", [
     "KEY='{header} {body} {body}'", "{header}\n{body}\n{body}...", "{header}\\n{body}\\n{body} (cut)",
     "> {header}\n> {body}\n> {body}\n> ...", '"{header}\\n" +\n  "{body}\\n" +\n  "{body}',
+    "     1\t{header}\n     2\t{body}\n     3\t{body}\n     4\t{body}", "12:{header}\n13:{body}\n14-{body}",
 ])
 def test_a_cut_off_key_leaves_no_line_behind(template):
     header = "-----BEGIN " + _j("PRIVA", "TE") + " " + _j("K", "EY") + "-----"
-    text = template.format(header=header, body=_j("CUTKEY", "BODY") * 6) + "\nThis sentence stays readable."
-    out, _ = cs.redact_secrets(text)
-    assert "CUTKEY" not in out and "This sentence stays readable." in out
+    text = template.format(header=header, body=_j("CUTKEY", "BODY") * 6)
+    assert "CUTKEY" not in cs.redact_secrets(text)[0]
+    long_key = text.replace(_j("CUTKEY", "BODY") * 6, _j("CUTKEY", "BODY") * 300)
+    assert "CUTKEY" not in cs.redact_secrets(long_key)[0]
 
 
 @pytest.mark.parametrize("opening, closing", [("[INST]", "[/INST]"), ("<<SYS>>", "<</SYS>>")])
