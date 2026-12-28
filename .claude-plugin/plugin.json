@@ -1,6 +1,6 @@
 {
   "name": "evolving-lite",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "description": "Self-evolving Claude Code system that learns from corrections, manages context, and improves every session",
   "author": {
     "name": "PrimeLine AI",

@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.1.3 (2026-12-29)
+
+No hook script started when the path of the plugin folder contained a space, for
+example under a Windows user name such as `Jane Doe`. The plugin looked
+installed, but it stored and checked nothing. The hook commands now quote the
+path. The same goes for the shell lines of
+`/evolving-update`.
+
 ## v1.1.2 (2026-12-28)
 
 Before 1.1.2, some hooks wrote text to disk without redacting it first: the
