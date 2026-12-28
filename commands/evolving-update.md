@@ -8,13 +8,13 @@ Check if a new version of Evolving Lite is available and update.
 
 1. **Check git status**:
    ```bash
-   git -C ${CLAUDE_PLUGIN_ROOT} fetch origin main 2>/dev/null
+   git -C "${CLAUDE_PLUGIN_ROOT}" fetch origin main 2>/dev/null
    ```
 
 2. **Compare versions**:
    ```bash
-   LOCAL=$(git -C ${CLAUDE_PLUGIN_ROOT} rev-parse HEAD)
-   REMOTE=$(git -C ${CLAUDE_PLUGIN_ROOT} rev-parse origin/main 2>/dev/null)
+   LOCAL=$(git -C "${CLAUDE_PLUGIN_ROOT}" rev-parse HEAD)
+   REMOTE=$(git -C "${CLAUDE_PLUGIN_ROOT}" rev-parse origin/main 2>/dev/null)
    ```
 
 3. **If up to date**: "Evolving Lite is up to date (commit: {short_hash})"
@@ -29,7 +29,7 @@ Check if a new version of Evolving Lite is available and update.
    Changes:
    {git log --oneline local..remote}
 
-   Update now? This will run: git -C {plugin_root} pull origin main
+   Update now? This will run: git -C "{plugin_root}" pull origin main
    ```
 
 5. **After update**: Read `CHANGELOG.md` and show new entries since last version.
