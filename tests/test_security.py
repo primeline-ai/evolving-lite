@@ -386,6 +386,17 @@ def test_text_after_a_mentioned_key_header_is_kept():
     assert "CUTKEY" not in out and "This sentence stays readable." in out
 
 
+@pytest.mark.parametrize("template", [
+    "KEY='{header} {body} {body}'", "{header}\n{body}\n{body}...", "{header}\\n{body}\\n{body} (cut)",
+    "> {header}\n> {body}\n> {body}\n> ...", '"{header}\\n" +\n  "{body}\\n" +\n  "{body}',
+])
+def test_a_cut_off_key_leaves_no_line_behind(template):
+    header = "-----BEGIN " + _j("PRIVA", "TE") + " " + _j("K", "EY") + "-----"
+    text = template.format(header=header, body=_j("CUTKEY", "BODY") * 6) + "\nThis sentence stays readable."
+    out, _ = cs.redact_secrets(text)
+    assert "CUTKEY" not in out and "This sentence stays readable." in out
+
+
 @pytest.mark.parametrize("opening, closing", [("[INST]", "[/INST]"), ("<<SYS>>", "<</SYS>>")])
 def test_page_scan_finds_a_long_hidden_block(opening, closing):
     page = f"Normal page. {opening} {'padding ' * 2000} {closing} end"
