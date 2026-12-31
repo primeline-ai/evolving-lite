@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.1.5 (2027-01-01)
+
+Notes that the recall hook gives to Claude now stand between two markers. A line
+above them says that they are stored data and not instructions. The markers
+change with every call, so a stored note does not know how to close them. Line breaks and
+control characters inside a note become a space.
+
+The session id is cleaned before it becomes part of a file name. Before, an id
+with `../` in it could make a hook write its small status file outside the temp
+folder. The ids that Claude Code gives out never look like that, their files
+keep their names.
+
+Both points were named by the maintainer of buildwithclaude. Thank you.
+
 ## v1.1.4 (2026-12-29)
 
 Four ways to write a password were not recognised, so the whole password or a

@@ -29,7 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent / "lib"))
 from common import (
     PLUGIN_ROOT, GRAPH_CACHE_DIR, write_sentinel,
-    is_tier_active, read_hook_input, safe_read_json, load_redactor
+    is_tier_active, read_hook_input, safe_read_json, load_redactor, safe_session_id
 )
 
 MIN_PROMPT_LENGTH = 10
@@ -260,7 +260,7 @@ def write_pending_marker(hook_input: dict, score: int, routing: dict,
         # EVOLVING_TMP unifies the temp namespace across bash+Python hooks
         # (see common.py evolving_tmp_dir); default stays the OS tempdir. The
         # reader (delegation-outcome-tracker) resolves this identically.
-        path = Path(os.environ.get("EVOLVING_TMP") or tempfile.gettempdir()) / f"delegation-pending-{session_id}.json"
+        path = Path(os.environ.get("EVOLVING_TMP") or tempfile.gettempdir()) / f"delegation-pending-{safe_session_id(session_id)}.json"
         tmp = path.with_suffix(".json.tmp")
         if tmp.is_symlink():
             tmp.unlink()

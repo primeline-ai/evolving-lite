@@ -9,6 +9,8 @@
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 session_id="${CLAUDE_SESSION_ID:-$$}"
+session_id="${session_id//[^abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-]/_}"
+session_id="${session_id:0:128}"
 
 # Shared temp namespace (see common.py evolving_tmp_dir): bash `/tmp` and
 # Python's tempfile.gettempdir() can diverge on Windows, so both pin here.

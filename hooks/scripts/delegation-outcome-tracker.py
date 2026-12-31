@@ -42,7 +42,7 @@ from typing import Dict, Optional
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
-from common import clean_for_disk
+from common import clean_for_disk, safe_session_id
 
 
 def _plugin_root() -> Path:
@@ -69,7 +69,7 @@ def _evolving_tmp() -> str:
 
 
 def _pending_marker_path(session_id: str) -> Path:
-    return Path(_evolving_tmp()) / f"delegation-pending-{session_id}.json"
+    return Path(_evolving_tmp()) / f"delegation-pending-{safe_session_id(session_id)}.json"
 
 
 def _resolve_session_id(input_data: Optional[Dict]) -> str:
@@ -146,7 +146,7 @@ def _unlink_marker(session_id: str) -> None:
 # =========================================================================
 
 def _quality_signal_path(session_id: str) -> Path:
-    return Path(_evolving_tmp()) / f"quality-signal-{session_id}.json"
+    return Path(_evolving_tmp()) / f"quality-signal-{safe_session_id(session_id)}.json"
 
 
 def _quality_signal_mode() -> str:
