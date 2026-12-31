@@ -139,3 +139,29 @@ def test_shell_and_python_count_a_strange_session_once(plugin):
     env = {**os.environ, "CLAUDE_PLUGIN_ROOT": str(plugin), "EVOLVING_TMP": str(plugin.parent / "run"), "CLAUDE_SESSION_ID": sid}
     done = subprocess.run([sys.executable, "-c", code, str(plugin / "hooks" / "scripts" / "lib")], capture_output=True, text=True, env=env, timeout=60)
     assert done.stdout.strip() == count, done.stderr
+
+
+@pytest.mark.parametrize("empty", [None, "", " \n "])
+def test_an_empty_solution_is_left_out(plugin, empty):
+    text = recall(plugin, solution=empty)
+    assert "Solution" not in text and "None" not in text
+
+
+def test_a_quality_verdict_for_a_strange_session_is_read_from_the_folder(plugin):
+    sid = "../../outside/x"
+    (plugin.parent / "outside").mkdir()
+    (plugin.parent / "run" / "quality-signal-..").mkdir()
+    verdict = plugin.parent / "run" / "quality-signal-______outside_x.json"
+    wrong = plugin.parent / "outside" / "x.json"
+    for path in (verdict, wrong):
+        path.write_text("{}", encoding="utf-8")
+    run(plugin, "delegation-enforcer.py", {**ENFORCER, "session_id": sid})
+    run(plugin, "delegation-outcome-tracker.py", {"hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": {"subagent_type": "Explore"}, "session_id": sid})
+    run(plugin, "delegation-outcome-tracker.py", {"hook_event_name": "Stop", "session_id": sid})
+    assert wrong.is_file() and not verdict.exists()
+
+
+@pytest.mark.parametrize("script,name", [("health-sentinel.sh", "health"), ("session-summary.sh", "session-summary")])
+def test_a_very_long_id_is_cut_in_the_shell_too(plugin, script, name):
+    run(plugin, script, {}, session="s" * 400)
+    assert (plugin.parent / "run" / f"evolving-lite-sentinel-{name}-{'s' * 128}.json").is_file()

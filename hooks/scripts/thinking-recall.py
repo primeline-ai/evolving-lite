@@ -74,6 +74,10 @@ def load_experiences() -> list:
     return experiences
 
 
+def _note_text(value) -> str:
+    return "" if value is None else str(value)
+
+
 def match_experiences(keywords: set, experiences: list) -> list:
     """Find experiences matching the current keywords."""
     matches = []
@@ -81,9 +85,9 @@ def match_experiences(keywords: set, experiences: list) -> list:
     for exp in experiences:
         # Build searchable text from experience
         search_text = " ".join([
-            str(exp.get("summary", "")),
-            exp.get("problem", ""),
-            str(exp.get("solution", "")),
+            _note_text(exp.get("summary")),
+            _note_text(exp.get("problem")),
+            _note_text(exp.get("solution")),
             " ".join(exp.get("tags", []))
         ]).lower()
 
@@ -118,12 +122,12 @@ def format_injection(matches: list) -> str:
 
     for m in matches:
         exp = m["experience"]
-        summary = _single_line(exp.get("summary", ""))
-        solution = _single_line(exp.get("solution", ""))
+        summary = _single_line(_note_text(exp.get("summary")))
+        solution = _single_line(_note_text(exp.get("solution")))
         keywords = ", ".join(_single_line(word) for word in m["matched_keywords"])
 
         parts.append(f"- {summary}")
-        if solution:
+        if solution.strip():
             parts.append(f"  Solution: {solution[:150]}")
         parts.append(f"  (matched: {keywords})")
 

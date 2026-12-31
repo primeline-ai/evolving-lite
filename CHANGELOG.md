@@ -4,7 +4,7 @@
 
 Notes that the recall hook gives to Claude now stand between two markers. A line
 above them says that they are stored data and not instructions. The markers
-change with every call, so a stored note can not close them. Line breaks and
+change with every call, so a stored note does not know how to close them. Line breaks and
 control characters inside a note become a space.
 
 The session id is cleaned before it becomes part of a file name. Before, an id
