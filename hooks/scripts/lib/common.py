@@ -13,6 +13,7 @@ Provides:
 
 import json
 import os
+import re
 import sys
 import time
 import tempfile
@@ -74,10 +75,15 @@ def evolving_tmp_dir() -> Path:
 # SENTINEL SYSTEM
 # ============================================================
 
+def safe_session_id(value) -> str:
+    """Session id as a file name part. It comes from outside, so it must not choose a path."""
+    return re.sub(r"[^A-Za-z0-9_-]", "_", str(value))[:128]
+
+
 def write_sentinel(hook_name: str, status: str = "ok") -> None:
     """Write sentinel marker proving hook executed successfully."""
     session_id = os.environ.get("CLAUDE_SESSION_ID", str(os.getppid()))
-    sentinel_file = evolving_tmp_dir() / f"evolving-lite-sentinel-{hook_name}-{session_id}.json"
+    sentinel_file = evolving_tmp_dir() / f"evolving-lite-sentinel-{hook_name}-{safe_session_id(session_id)}.json"
     try:
         sentinel_file.write_text(json.dumps({
             "hook": hook_name,
@@ -105,7 +111,7 @@ def get_session_count() -> int:
 def increment_session_count() -> int:
     """Increment session counter with per-session guard against double-increment."""
     session_id = os.environ.get("CLAUDE_SESSION_ID", str(os.getppid()))
-    flag_file = evolving_tmp_dir() / f"evolving-lite-session-counted-{session_id}"
+    flag_file = evolving_tmp_dir() / f"evolving-lite-session-counted-{safe_session_id(session_id)}"
 
     # Guard: only increment once per session
     if flag_file.exists():

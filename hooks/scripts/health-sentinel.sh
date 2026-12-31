@@ -36,6 +36,8 @@ find "$RUNTIME_DIR" -type f -mtime +7 -delete 2>/dev/null || true
 
 # Session counter (ONLY place this is incremented)
 session_id="${CLAUDE_SESSION_ID:-$$}"
+session_id="${session_id//[^abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-]/_}"
+session_id="${session_id:0:128}"
 flag_file="${RUNTIME_DIR}/evolving-lite-session-counted-${session_id}"
 counter_file="${PLUGIN_ROOT}/_memory/.session-count"
 session_count=0
