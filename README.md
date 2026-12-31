@@ -3,7 +3,7 @@
 A free Claude Code plugin that stores your corrections and can bring them back before a later tool call. For people who keep telling Claude the same thing. How it works: [primeline.cc/products/evolving-lite](https://primeline.cc/products/evolving-lite)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.1.4-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.1.5-green.svg)](CHANGELOG.md)
 [![Works with Claude Code](https://img.shields.io/badge/works%20with-Claude%20Code-orange.svg)](https://docs.anthropic.com/en/docs/claude-code)
 
 
@@ -122,7 +122,7 @@ the session you are in.
 On first start:
 
 ```
-Evolving Lite v1.1.4 | Session 1 | Tier 1 (Safety) | 20 experiences
+Evolving Lite v1.1.5 | Session 1 | Tier 1 (Safety) | 20 experiences
 ```
 
 ### If you installed it from a plugin marketplace
